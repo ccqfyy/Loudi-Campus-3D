@@ -19995,5 +19995,16 @@ uniform float uMirMix5,uDark5,uLeaf6;
   requestAnimationFrame(animate);
 })();
 </script>
+<!-- Cloudflare Web Analytics: only on the published game page. -->
+<script>
+if (location.origin === "https://ccqfyy.github.io" &&
+    ["/Loudi-Campus-3D/", "/Loudi-Campus-3D/index.html"].includes(location.pathname)) {
+  const beacon = document.createElement("script");
+  beacon.type = "module";
+  beacon.src = "https://static.cloudflareinsights.com/beacon.min.js";
+  beacon.setAttribute("data-cf-beacon", '{"token":"9b3dd89437cd4b2888971f10de35f652"}');
+  document.body.appendChild(beacon);
+}
+</script>
 </body>
 </html>
