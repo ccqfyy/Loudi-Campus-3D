@@ -1,0 +1,147 @@
+import { createStaticCells } from './staticCells.js';
+import * as THREE from 'three';
+
+// A far crown uses three intersecting leaf cards. Keep the species material,
+// instance tint and parent visibility so winter and fallen trees stay in sync.
+function createFarCrown(source) {
+  const geometry = source.geometry;
+  geometry.computeBoundingBox();
+  const size = geometry.boundingBox.getSize(new THREE.Vector3());
+  const center = geometry.boundingBox.getCenter(new THREE.Vector3());
+  const positions = [], normals = [], uvs = [], colors = [];
+  const width = Math.max(size.x, size.z) * .92;
+  const vertex = new THREE.Vector3();
+  for (let card = 0; card < 3; card++) {
+    const angle = card * Math.PI / 3;
+    for (const corner of [0, 1, 2, 2, 1, 3]) {
+      const u = corner & 1, v = corner >> 1;
+      const radius = (u - .5) * width;
+      vertex.set(radius * Math.cos(angle), (v - .5) * size.y, radius * Math.sin(angle));
+      positions.push(center.x + vertex.x, center.y + vertex.y, center.z + vertex.z);
+      vertex.normalize();
+      normals.push(vertex.x, vertex.y, vertex.z);
+      uvs.push(u, v);
+      const shade = v ? 1 : .73;
+      colors.push(shade, shade, shade);
+    }
+  }
+  const cards = new THREE.BufferGeometry();
+  for (const [name, data] of Object.entries({ position: positions, normal: normals, color: colors, uv: uvs })) {
+    cards.setAttribute(name, new THREE.Float32BufferAttribute(data, name === 'uv' ? 2 : 3));
+  }
+  const far = new THREE.InstancedMesh(cards, source.material, source.count);
+  far.instanceColor = source.instanceColor.clone().setUsage(THREE.DynamicDrawUsage);
+  far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  far.count = 0;
+  far.frustumCulled = false;
+  source.add(far);
+  return far;
+}
+
+function upload(attribute, count) {
+  if (!count) return;
+  attribute.updateRange.count = count * attribute.itemSize;
+  attribute.needsUpdate = true;
+}
+
+export function createVisibility({
+    scene, camera, filmTier, M, worldGrp, crash12, bldGrp, vegGrp, camTreeObstacles,
+    syncParkedVehicleInstances, batchedStaticGrp,
+  }, runtime) {
+  const streamScenery = (() => {
+    const groups=[], v=new THREE.Vector3(), f=new THREE.Vector3();
+    const thinTrunk=new THREE.CylinderGeometry(.075,.20,5.4,5,1,true).translate(0,2.7,0);
+    const fx=new THREE.InstancedMesh(thinTrunk,M.bark,camTreeObstacles.length+10);
+    fx.frustumCulled=false; fx.count=0; scene.add(fx);
+    const leafSet=new Set([M.camphorLeaf,M.cherryLeaf,M.osmanthusLeaf,M.ginkgoLeaf,M.metasequoiaLeaf]);
+    const crowns = [];
+    const gather=o=>{
+      if(!o.isInstancedMesh||o.count<10||o.userData.loose12)return;
+      const bark=o.material===M.bark, leaf=leafSet.has(o.material);
+      const detail=o.material===M.darkMetal && o.count>1000||o.userData.buildingKit6;
+      const block=o.geometry.type==='BoxGeometry' && o.count>=450;
+      if(!bark&&!leaf&&!detail&&!block&&!o.userData.horizon)return;
+      const raw=o.instanceMatrix.array.slice(), cols=o.instanceColor?.array.slice(), cells=new Map();
+      for(let i=0;i<o.count;i++){
+        const x=raw[i*16+12], z=raw[i*16+14], u=Math.floor(x/32)*32+16, w=Math.floor(z/32)*32+16;
+        const k=u+','+w;
+        if(!cells.has(k))cells.set(k,{x:u,z:w,idx:[]});
+        cells.get(k).idx.push(i);
+      }
+      o.userData.streaming12=true;
+      const group = {o,bark,leaf,detail,raw,cols,cells:[...cells.values()]};
+      groups.push(group);
+      if (leaf && cols) crowns.push(group);
+      o.frustumCulled=false;
+      o.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if(o.instanceColor)o.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    };
+    [bldGrp,vegGrp,batchedStaticGrp,worldGrp].forEach(root=>root.traverse(gather));
+    // Attach after traversal so the new instances are never gathered again.
+    for (const group of crowns) group.far = createFarCrown(group.o);
+    const streamFaces = createStaticCells(batchedStaticGrp.children, runtime.renderer);
+
+    const prev=new THREE.Vector3(1e4,1e4,1e4),dir=new THREE.Vector3();
+    let rev12=-1,quality='',aspect=0,previousFov9=0;
+    return function(view=camera){
+      const p=view.position;
+      view.getWorldDirection(f);
+      if(rev12===crash12.revision&&prev.distanceToSquared(p)<12 && dir.dot(f)>.994 && quality===runtime.currentQuality && view.aspect===aspect&&Math.abs(previousFov9-view.fov)<1.5)return;
+      const force = rev12 !== crash12.revision || quality !== runtime.currentQuality;
+      rev12=crash12.revision;previousFov9=view.fov;
+      prev.copy(p);dir.copy(f);quality=runtime.currentQuality;aspect=view.aspect;
+      const low=quality==='low', high=filmTier(quality);
+      const spread=Math.min(1.48,Math.atan(Math.tan(view.fov*Math.PI/360)*Math.hypot(1,aspect))+.21);
+      const cos = Math.cos(spread), rear = low ? 31 : high ? 65 : 48;
+      syncParkedVehicleInstances(p, f, cos);
+      streamFaces(p, f, cos, low ? 12 : high ? 78 : 54, low);
+      const elevation = Math.min(420, Math.max(0, p.y - 42) * 1.65);
+      let farCursor=0;
+      const farArr=fx.instanceMatrix.array;
+      for(const g of groups){
+        const {o,bark,leaf,detail,raw,cols}=g;
+        const maxD=o.userData.horizon ? Infinity : detail?(low?74:high?231:157):(bark||leaf?(low?225:high?485:370):(low?216:high?590:464));
+        const arr=o.instanceMatrix.array, ca=o.instanceColor?.array;
+        let n=0, farCount=0;
+        const far = g.far;
+        const crownDistance = (low ? 64 : high ? 235 : 145) + Math.max(0, p.y - 36);
+        // Skip buffer copies and uploads if the same cells and LODs are still
+        // visible. Trunks share one far buffer and must be packed together.
+        let dirty = force || bark;
+        for (const cell of g.cells) {
+          v.set(cell.x-p.x,6-p.y,cell.z-p.z);
+          const dist=v.length();
+          const visible = dist <= maxD + elevation && v.dot(f) >= dist * cos - rear;
+          const simplify = (bark && dist > (low ? 34 : high ? 133 : 82)) || (far && dist > crownDistance);
+          const level = !visible ? 0 : simplify ? 2 : 1;
+          if (level !== cell.level) dirty = true;
+          cell.level = level;
+        }
+        if (!dirty) continue;
+        for (const cell of g.cells) {
+          if (!cell.level) continue;
+          const simplified = bark && cell.level === 2;
+          const distant = far && cell.level === 2;
+          for(const i of cell.idx){
+            if(o.userData.felled12?.has(i))continue;
+            const slot = distant ? farCount++ : simplified ? farCursor++ : n++;
+            const dst = distant ? far.instanceMatrix.array : simplified ? farArr : arr;
+            const color = distant ? far.instanceColor.array : ca;
+            for(let j=0;j<16;j++)dst[slot*16+j]=raw[i*16+j];
+            if(cols)for(let j=0;j<3;j++)color[slot*3+j]=cols[i*3+j];
+          }
+        }
+        if (far) {
+          far.count = farCount;
+          upload(far.instanceMatrix, farCount);
+          upload(far.instanceColor, farCount);
+        }
+        o.count=n;
+        upload(o.instanceMatrix, n);
+        if (ca) upload(o.instanceColor, n);
+      }
+      fx.count=farCursor;upload(fx.instanceMatrix, farCursor);
+    }
+  })();
+  return streamScenery;
+}

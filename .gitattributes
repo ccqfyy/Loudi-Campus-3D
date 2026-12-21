@@ -1,0 +1,4 @@
+/index.html linguist-generated=true
+/offline.html linguist-generated=true -diff
+/assets/** linguist-generated=true -diff
+/THIRD-PARTY.txt linguist-generated=true

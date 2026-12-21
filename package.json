@@ -1,0 +1,25 @@
+{
+  "name": "loudi-campus-3d",
+  "version": "13.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node scripts/offline.js",
+    "build:pages": "npm test && npm run build && node scripts/pages.js",
+    "preview": "vite preview",
+    "test": "node --test",
+    "benchmark": "python3 scripts/benchmark.py",
+    "smoke": "python3 scripts/smoke.py"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "three": "0.149.0"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  }
+}

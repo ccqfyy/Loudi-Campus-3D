@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<link rel="icon" href="data:," />
+<title>月塘来信 · 娄底职业技术学院｜V13.1 · 动感校园</title>
+<link rel="stylesheet" href="./ui/campus.css">
+</head>
+<body>
+<div id="canvas-wrap"></div>
+
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="2.2"/><path d="m3 6 9 7 9-7M3 18l6-6m12 6-6-6"/></symbol>
+<symbol id="bike" viewBox="0 0 28 24"><circle cx="6" cy="16" r="4.5"/><circle cx="22" cy="16" r="4.5"/><path d="m6 16 4-8 4 8H6m8 0 5.7-9m-2-4h3l-1 3 2.3 10M8 6h4m-2 0v2"/></symbol>
+<symbol id="sportcar" viewBox="0 0 24 24"><path d="M4 15h16l-1.4-3.9a3 3 0 0 0-2.8-2H9.1a3 3 0 0 0-2.5 1.4L4 15Zm0 0-1 2v3m17-5 1 2v3M4 18h16m-13 0v2m10-2v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="moto" viewBox="0 0 28 24"><circle cx="6" cy="17" r="3.5"/><circle cx="22" cy="17" r="3.5"/><path d="M2 14q2-4 8-3l2 4h4q3-2 2-6l-2-5h4l2 1M5 9h6m-1 8h7m1-8 4 8M4 7V5h5v2"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="wind" viewBox="0 0 24 24"><path d="M4 8h9a3 3 0 1 0-3-3m-8 7h17a3 3 0 1 0-3-3m-12 7h8a3 3 0 1 1-3 3"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.75"/></symbol>
+<symbol id="cog" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 18h10m4 0h4M3 12h12m4 0h2"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></symbol>
+<symbol id="map" viewBox="0 0 24 24"><path d="m2 5 7-2 6 2 7-2v16l-7 2-6-2-7 2Zm7-2v16m6-14v16"/></symbol>
+<symbol id="cam" viewBox="0 0 24 24"><path d="M4 6h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2Z"/><circle cx="12" cy="13" r="4.2"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M7 5v14m10-14v14" stroke-width="4"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
+<symbol id="snow" viewBox="0 0 24 24"><path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3m-6 16 3-3 3 3M4 11l4-1-1-4m13 5-4-1 1-4M4 13l4 1-1 4m13-5-4 1 1 4"/></symbol>
+<symbol id="leaf" viewBox="0 0 24 24"><path d="M5 19Q0 3 21 3q0 18-16 16Zm-2 2 12-12m-5 5h5"/></symbol>
+<symbol id="bloom" viewBox="0 0 24 24"><path d="M12 8C9 0 1 5 8 11c-9-1-6 10 1 4-2 9 8 9 6 0 7 6 10-5 1-4 7-6-1-11-4-3Z"/><circle cx="12" cy="12" r="1.5"/></symbol>
+</defs></svg>
+<main id="cover" aria-label="选择旅程">
+  <section id="cover-sheet">
+    <div class="sheet-core">
+      <div class="letterhead"><svg><use href="#mail"/></svg><b>娄底职业技术学院</b><i></i><button id="sound5" type="button" aria-pressed="false" title="听雨声、鸟鸣和脚步">环境音 · 关</button></div>
+      <div class="heading"><h1>月塘来信</h1><span>四季</span></div>
+      <div class="tagline">V13.1 · 动感校园　沿樱花大道，去学海湖看晚霞。</div>
+      <div class="cover-fields">
+        <div class="caption"><span>选择旅程</span><small id="best-time"></small></div>
+        <div id="journeys" class="cover-row">
+          <button data-tour="free" class="active">自由漫游</button><button data-tour="bus">环校巴士</button><button data-tour="springpost" class="spring-choice" type="button">春日邮差</button><button data-tour="rainpost" class="rain-choice" type="button">雨天回信</button><button data-tour="bag" class="bag-choice" type="button">校园邮袋</button>
+        </div>
+        <div id="tour-tip">试试在南门按车铃，看看鸽群飞向哪里。</div>
+        <details id="bag-home" hidden>
+          <summary>邮袋存档与回信</summary>
+          <p id="bag-save-home" role="status"></p>
+          <label id="bag-home-code-row" hidden>这袋进度码 <input id="bag-home-code" readonly spellcheck="false" /></label>
+          <label for="bag-import-code">导入会替换这一袋，不影响其他旅程。</label>
+          <div class="bag-import-row"><input id="bag-import-code" maxlength="24" placeholder="例如 YT65-L-G" autocomplete="off" spellcheck="false" aria-label="要恢复的邮袋进度码" /><button id="bag-import" type="button">导入</button></div>
+          <p id="bag-import-status" role="status"></p>
+          <ol id="bag-home-letters" aria-label="已收到的回信"></ol>
+        </details>
+        <div class="caption times5"><span>出发季节</span><div id="moments5" role="group" aria-label="出发时段与天气"><button data-moment="9.5" title="09:30 晴朗" class="active">晴晨</button><button data-moment="12" title="12:00 细雨">午雨</button><button data-moment="17.8" title="17:48 晚霞">晚霞</button><button data-moment="20" title="20:00 夜色">夜游</button></div></div>
+        <div id="cover-seasons" class="cover-row">
+          <button class="pick-btn active" data-season="spring"><svg><use href="#bloom"/></svg>春</button>
+          <button class="pick-btn" data-season="summer"><svg><use href="#sun"/></svg>夏</button>
+          <button class="pick-btn" data-season="autumn"><svg><use href="#leaf"/></svg>秋</button>
+          <button class="pick-btn" data-season="winter"><svg><use href="#snow"/></svg>冬</button>
+        </div>
+        <div class="caption">
+          <span id="vtitle">挑一辆车</span>
+          <label class="economy-option"><input type="checkbox" id="economy" autocomplete="off">流畅优先</label>
+        </div>
+        <div id="bus-choice" hidden><b>727</b><span>南门始发 · 8 站环线</span><small id="ticket-note"></small></div>
+        <div id="cover-vehicles" class="cover-row">
+          <button class="pick-btn active" data-veh="sport" type="button"><svg><use href="#sportcar"/></svg>跑车</button>
+          <button class="pick-btn" data-veh="yellow"><svg><use href="#bike"/></svg>小黄车</button>
+          <button class="pick-btn" data-veh="scooter"><svg><use href="#moto"/></svg>小电驴</button>
+        </div>
+      </div>
+      <button id="btn-start" disabled><span>正在准备校园…</span><svg><use href="#play"/></svg></button>
+      <div id="load-note" role="status"><span>正在载入校园建筑与树木…</span></div>
+    </div>
+  </section>
+  <div class="postcard-art" aria-hidden="true">
+    <div id="print"></div>
+    <div class="postmark"><svg viewBox="0 0 160 104" fill="none" stroke="currentColor"><g transform="rotate(-13 104 52)">
+      <circle cx="104" cy="52" r="46" stroke-width="2.5"/><circle cx="104" cy="52" r="41"/>
+      <path d="M63 40h82M63 63h82"/><g fill="currentColor" text-anchor="middle" stroke="none" font-weight="700">
+      <text x="104" y="33" font-size="12">月 塘 街</text><text x="104" y="57" font-size="15" letter-spacing="2">NO.727</text><text x="104" y="81" font-size="12">娄 底</text></g></g>
+      <path d="M1 38q14-9 30 0t32 0M1 46q14-9 30 0t32 0M1 54q14-9 30 0t32 0M1 62q14-9 30 0t32 0" stroke-width="1.7"/></svg>
+    </div>
+  </div>
+</main>
+<nav id="dock" class="hud">
+  <button id="atlas-btn" title="校园地图与导航 (M)" aria-label="校园地图"><svg><use href="#map"/></svg><span>地图</span></button>
+  <button id="lens-btn" title="取景与明信片" aria-label="拍照"><svg><use href="#cam"/></svg><span>取景</span></button>
+  <button id="mobile-panel-toggle" title="场景与设置" aria-label="场景与设置"><svg><use href="#cog"/></svg><span>设置</span></button>
+  <button id="hold-btn" title="暂停与帮助 (Esc)" aria-label="暂停"><svg><use href="#pause"/></svg></button>
+</nav>
+<aside id="ride727" hidden aria-label="727 环校巴士">
+  <div id="top727">
+    <div id="brand727"><b>727</b><div><strong id="name727">南门</strong><div id="desc727"></div></div></div>
+    <div id="nav727"><button id="day727" aria-label="切换清晨、黄昏、夜晚" title="切换清晨、黄昏、夜晚"><svg><use href="#sun"/></svg></button><button id="photo727" title="保存明信片" aria-label="保存明信片"><svg><use href="#cam"/></svg></button><button id="pause727" title="暂停或返回首页" aria-label="暂停"><svg><use href="#pause"/></svg></button></div>
+  </div>
+  <section id="ticket727">
+    <div id="rain-bus-note" role="status" hidden></div>
+    <div id="rail727" aria-label="点击站名跳至该站"></div>
+    <div id="ops727"><button id="angle727" title="切换镜头 V">跟车</button><button id="rate727" title="切换速度">1×</button><button id="jump727">立即发车</button><button id="exit727">下车骑行</button></div>
+  </section>
+</aside>
+<aside id="delivery" aria-label="投递指引" hidden>
+  <div class="direction"><svg viewBox="0 0 24 24"><path d="M12 2 21 21 12 16 3 21Z" fill="currentColor"/></svg></div>
+  <div class="destination"><strong id="stop-label"></strong><div id="stop-hint"></div></div>
+  <div id="ride-time"><time id="stop-time">0:00.0</time><div id="ghost-line"></div></div>
+  <div class="track"><div id="meter"></div></div>
+  <button id="spring-act" type="button" hidden></button>
+  <div id="bag-controls" hidden>
+    <div id="bag-destinations" role="group" aria-label="选择下一封信的收件点">
+      <button type="button" data-bag="L">图书馆</button>
+      <button type="button" data-bag="G">体育馆</button>
+      <button type="button" data-bag="H">学海湖</button>
+    </div>
+    <button id="bag-deliver" type="button" hidden>停稳后交信</button>
+    <p id="bag-storage-indicator" role="status"></p>
+  </div>
+  <div id="rain-actions" hidden>
+    <button id="rain-bike" type="button">骑车送回信</button>
+    <button id="rain-bus" type="button">搭 727 送回信</button>
+    <button id="rain-act" type="button" hidden></button>
+  </div>
+</aside>
+<button id="return-view" hidden>返回骑行视角</button>
+<div id="pause-screen" hidden>
+  <div id="paper" role="dialog" aria-modal="true" aria-labelledby="pause-heading">
+    <div class="letterhead"><svg><use href="#mail"/></svg><b id="post-type">月塘来信</b><i></i><span>娄底职院</span></div>
+    <h2 id="pause-heading">旅途小憩</h2>
+    <div id="pause-copy"></div>
+    <div id="paper-buttons"></div>
+  </div>
+</div>
+<div id="atlas" hidden>
+<div class="atlas-top"><strong>校园地图</strong><button class="atlas-x" aria-label="关闭地图">×</button></div>
+<div id="atlas-guide"></div><div id="atlas-map"></div><button id="board727"><b>727</b> 从最近站上车 <small id="where727">环校巴士</small> →</button><div id="atlas-places"></div></div>
+
+
+<div class="hud" id="floating-nav"></div>
+<div id="top-left" class="hud">
+  <div id="loc-title">南门·文化广场</div>
+  <div id="loc-meta">春 · 樱雨与新樟 · 09:30</div>
+  <div id="speed-bar">
+    <span id="mode-pill" class="pill">骑行</span>
+    <button id="pov-btn" class="pov-btn" title="切换当前移动方式的视角 (V)">第三人称</button>
+    <button id="park-toggle" type="button" aria-pressed="false" aria-keyshortcuts="X" title="切换跑车泊车挡 (X)" hidden>泊车 [X]</button>
+    <span id="speed-val">0.0 km/h</span><span id="sport-boost" hidden>加速</span>
+    <span id="interior-pill" class="pill" style="display:none;background:rgba(16,185,129,0.28);color:#a7f3d0;">室内漫游</span>
+    <span id="stamp-pill" class="pill" title="点击查看 5 枚校园寻迹印章进度">🏮 寻迹 0/5</span>
+  </div>
+</div>
+
+<div id="stamp-popover" role="dialog" aria-label="校园寻迹印章进度">
+  <div class="sp-head">
+    <span id="sp-title">🏮 校园寻迹印章 (0/5)</span>
+    <button class="sp-close" id="sp-close" type="button" title="关闭">✕</button>
+  </div>
+  <ul class="sp-list" id="sp-list"></ul>
+  <div class="sp-foot">前往校园 5 处地标打卡即可自动点亮印章，集齐 5 枚将自动绽放毕业季烟花（也可点击右侧「烟花」随时手动燃放）。</div>
+</div>
+
+<div class="hud" id="outdoor10" hidden>
+ <div><strong id="venue10"></strong><small id="note10"></small></div>
+ <button type="button" id="cast10" hidden>抛竿 E</button>
+</div>
+<div id="right-panel" class="hud">
+  <div class="rp-head"><span>校园四季</span><span id="season-cn">春 · 樱雨</span></div>
+  <div class="season-row">
+    <button class="s-btn active" data-season="spring">春</button>
+    <button class="s-btn" data-season="summer">夏</button>
+    <button class="s-btn" data-season="autumn">秋</button>
+    <button class="s-btn" data-season="winter">冬</button>
+  </div>
+  <div class="rp-head"><span>日照时间（07:30–23:00）</span><span id="time-label">09:30</span></div>
+  <input id="time-slider" type="range" min="7.5" max="23.0" step="0.1" value="9.5" />
+  <div class="mode-row">
+    <button class="m-btn" data-mode="1">鸟瞰</button>
+    <button class="m-btn" data-mode="2">步行</button>
+    <button class="m-btn" data-mode="3">飞行</button>
+    <button class="m-btn active" data-mode="4">骑行</button>
+  </div>
+  <div class="weather-row" id="weather-row">
+    <button class="w-btn active" data-weather="clear">晴朗</button>
+    <button class="w-btn" data-weather="rain">细雨</button>
+    <button class="w-btn" data-weather="mist">晨雾</button>
+  </div>
+  <div id="lifePanel10" class="tool-row">
+    <button id="clock10" class="t-btn" aria-pressed="false" title="每秒走过一个校园分钟，到 23 点停下">时光流动 · 关</button>
+    <button id="sky10" class="t-btn" aria-pressed="false" title="每隔一段游玩时间，自动更替晴雨与薄雾">天气变化 · 关</button>
+  </div>
+  <div class="rp-head" style="margin-top:6px;"><span>画质档位</span><span id="quality-label">电影</span></div>
+  <details id="frame-diagnostics" style="margin:6px 0;font-size:12px">
+    <summary style="cursor:pointer">卡顿记录（仅本页）</summary>
+    <output id="frame-diagnostics-text" style="display:block;white-space:pre-line"></output>
+  </details>
+  <div class="quality-row" id="quality-row">
+    <button class="q-btn" data-quality="auto" title="根据设备和帧率自动调整">自动</button>
+    <button class="q-btn" data-quality="low" title="低配设备推荐，保留接触阴影，自动调整分辨率">流畅</button>
+    <button class="q-btn" data-quality="medium" title="两级动态阴影与体积光">均衡</button>
+    <button class="q-btn active" data-quality="high" title="抗锯齿、高清阴影与环境光遮蔽">电影</button>
+    <button class="q-btn" data-quality="qhd" title="最高 2560 × 1440 像素，支持超采样">2K</button>
+    <button class="q-btn" data-quality="uhd" title="最高 3840 × 2160 像素，建议独立显卡">4K</button>
+  </div>
+  <div class="rp-head" style="margin-top:10px"><span>赤霞 GT　车漆</span><span id="finish10" aria-live="polite"></span></div>
+  <div id="palette10" aria-label="跑车车漆"></div>
+  <div class="tool-row" id="motorPanel10">
+    <button class="t-btn" id="coat10" title="切换步行角色的夹克颜色">夹克 · 松绿</button>
+    <button class="t-btn" id="rear10" aria-pressed="false" title="仅驾驶舱使用，额外渲染车后视野">后视镜 · 关</button>
+    <button class="t-btn" id="lights10">车灯 · 自动 L</button>
+    <button class="t-btn" id="hazard10" aria-pressed="false">双闪 · 关 Z</button>
+  </div>
+  <div class="tool-row" style="grid-template-columns: repeat(4, 1fr);">
+    <button class="t-btn" id="btn-ambient" title="开启/关闭校园空间环境音">环境音 · 关</button>
+    <button class="t-btn" id="btn-cinema" title="模拟无人机一镜到底穿越与环绕校园，支持一键录视频 (P)">无人机</button>
+    <button class="t-btn" id="btn-postcard" title="导出高清明信片，分辨率随画质档位调整">明信片</button>
+    <button class="t-btn" id="btn-fireworks" title="绽放毕业季夜空烟花">烟花</button>
+  </div>
+  <div class="tool-row-2">
+    <button class="t-btn" id="ghost-toggle">纪录影子 · 开</button><button class="t-btn" id="auto-turn">转向辅助 · 开</button>
+    <button class="t-btn" id="btn-photo-spots" title="10 个娄底职院精选打卡机位">📷 取景</button>
+    <button class="t-btn" id="btn-share-view" title="复制带当前视角、季节与时段的分享链接">🔗 分享</button>
+    <button class="t-btn" id="btn-reset-road" title="防卡死：将载具安全复位至最近主路 (Backspace)">回主路</button>
+  </div>
+</div>
+
+<div id="photo-drawer" role="dialog" aria-label="校园精选打卡机位">
+  <div class="pd-head">
+    <span class="pd-title">校园取景 · 10 个机位</span>
+    <button class="pd-close" id="pd-close" type="button" title="关闭">×</button>
+  </div>
+  <div class="pd-grid" id="pd-grid"></div>
+  <div class="pd-actions">
+    <button class="pd-act-primary" id="pd-export-hd" type="button">保存高清明信片</button>
+    <button class="pd-act-sec" id="pd-share-link" type="button">复制视角</button>
+    <button class="pd-act-sec" id="import-view">导入视角码</button>
+  </div>
+</div>
+<div id="action-toast" role="status" aria-live="polite"></div>
+
+<div id="guide-search-wrap" class="hud" role="search" aria-label="校园建筑搜索与A*寻路">
+  <div class="gs-bar">
+    <span style="font-size:12px;opacity:.75;">🔍</span>
+    <input id="guide-input" type="text" placeholder="搜楼栋/区域（如 新图书馆、体育馆）" autocomplete="off" />
+    <button class="gs-nav-toggle" id="btn-route-drawer" type="button" title="任意两栋校内建筑 A* 寻路">路线</button>
+  </div>
+  <div id="guide-results"></div>
+  <div id="guide-route-drawer">
+    <div class="gr-row"><label>起点</label><select id="route-start"></select></div>
+    <div class="gr-row"><label>终点</label><select id="route-end"></select></div>
+    <div class="gr-actions">
+      <button class="gr-go" id="btn-route-go" type="button">规划路线</button>
+      <button class="gr-clr" id="btn-route-clear" type="button">清除</button>
+    </div>
+  </div>
+  <div id="nav-banner">
+    <div class="nb-top"><span id="nb-title">路线规划</span><button class="nb-close" id="nb-close" type="button" title="清除路线">×</button></div>
+    <div class="nb-meta" id="nb-meta"></div>
+  </div>
+</div>
+
+<div id="bld-info-card" role="dialog" aria-label="校园建筑信息卡">
+  <div class="bic-head">
+    <div class="bic-name" id="bic-name">主教学楼</div>
+    <button class="bic-close" id="bic-close" type="button" title="关闭">×</button>
+  </div>
+  <span class="bic-zone" id="bic-zone">核心教学区</span>
+  <div class="bic-desc" id="bic-desc"></div>
+  <div class="bic-btns">
+    <button id="here-button" class="bic-btn-sub">前往入口</button><button class="bic-btn-nav" id="bic-nav-here" type="button">🧭 一键导航至此</button>
+    <button class="bic-btn-sub" id="bic-set-start" type="button">📍 设为起点</button>
+    <button class="bic-btn-sub" id="bic-observe" type="button" aria-keyshortcuts="O" title="地面观察（O）" hidden>地面观察</button>
+  </div>
+</div>
+
+<section id="ground-observe" class="hud" role="dialog" aria-modal="true" aria-labelledby="go-name" hidden>
+  <header class="go-head"><div><span class="go-kicker">建筑观察 · 地面机位</span><h2 id="go-name"></h2></div><button id="go-close" type="button" aria-label="回到原视角，快捷键 Escape">返回原视角</button></header>
+  <div class="go-actions" id="go-actions" role="group" aria-label="可用地面机位"></div>
+  <p id="go-caption" aria-live="polite"></p>
+  <p id="go-note"></p>
+  <p id="go-scope">仅换镜头，场景暂歇 · ← / → 切换，Esc 返回</p>
+</section>
+
+<div class="drone-bar-top"></div>
+<div class="drone-bar-bot"></div>
+<div id="cinema-caption">
+  <div class="cc-kicker">
+    <span id="cc-kicker">🚁 FPV 无人机穿越航拍 · 一镜到底</span>
+    <span class="cc-telem" id="cc-telem">ALT 38m · 52 km/h · 00:00 / 00:38</span>
+  </div>
+  <div class="cc-title" id="cc-title">月塘街南门 · 俯冲穿越</div>
+  <div class="cc-sub" id="cc-sub">穿过南门双翼金弧，低空掠过樱花大道与文化广场</div>
+  <div class="cc-prog-wrap"><div class="cc-prog-bar" id="cc-prog-bar"></div></div>
+  <div class="cc-actions">
+    <button class="cc-btn cc-btn-rec" id="btn-drone-rec" type="button">⏺ 录制完整穿越视频 (30s)</button>
+    <button class="cc-btn" id="btn-drone-speed" type="button" title="切换穿越飞行速度">⚡ 速度: 1.0×</button>
+    <button class="cc-btn" id="btn-drone-motion" type="button" aria-pressed="false">镜头：FPV</button>
+    <button class="cc-btn" id="btn-drone-exit" type="button">✕ 退出航拍 (Esc)</button>
+  </div>
+</div>
+
+<div id="minimap-wrap" class="hud">
+  <canvas id="minimap" width="448" height="236"></canvas>
+  <button class="lm-toggle" id="lm-toggle" type="button"><span>校园地图 · 14 处地标</span><span id="lm-arrow">▸</span></button>
+  <div class="lm-chips collapsed" id="lm-chips"></div>
+</div>
+
+<div id="door-action" class="hud" aria-label="跑车上下车状态" hidden></div>
+<section id="parking-aid" class="hud" aria-label="跑车泊车辅助" hidden>
+  <header><strong>泊车挡 · 慢速微调</strong><span>前约 5.4 / 后约 3.6 km/h</span></header>
+  <div class="park-readings" aria-label="车身到障碍物的估计距离">
+    <span class="park-range" data-park="0">前 3米+</span><span class="park-range" data-park="1">后 3米+</span>
+    <span class="park-range" data-park="2">左 3米+</span><span class="park-range" data-park="3">右 3米+</span>
+  </div>
+  <p id="park-status"></p>
+</section>
+<button id="visit" class="hud" hidden>进馆</button>
+<button id="walk-pov-direct" class="hud" type="button" title="步行时切换第一／第三人称 (V)" hidden>步行 · 第一人称 [V]</button>
+<div id="prompt-toast">按 F 下车 / 换乘</div>
+<div id="indoor-card" role="region" aria-label="场馆室内互动面板">
+  <div class="ic-head">
+    <span class="ic-title" id="ic-title">场馆室内互动</span>
+    <span class="ic-badge" id="ic-badge">室内漫游</span>
+  </div>
+  <div class="ic-row" id="ic-views"></div>
+  <div class="ic-row" id="ic-actions"></div>
+  <div class="ic-score" id="ic-score" style="display:none;">
+    <span>出手 <strong id="sc-att">0</strong></span>
+    <span>命中 <strong id="sc-made">0</strong></span>
+    <span>连中 <strong id="sc-streak">0</strong></span>
+    <span id="shoot-feedback"></span>
+  </div>
+</div>
+
+<div id="letter-modal" role="dialog" aria-modal="true">
+  <div class="letter-paper">
+    <button class="letter-close" id="letter-close" title="关闭 (ESC)">×</button>
+    <div class="letter-kicker" id="letter-kicker">月塘来信 · 娄底职业技术学院校史信笺</div>
+    <h2 class="letter-title" id="letter-title"></h2>
+    <p class="letter-body" id="letter-body"></p>
+    <div class="letter-sign" id="letter-sign"></div>
+  </div>
+</div>
+
+
+<div id="controls-bar" class="hud"><kbd>W A S D</kbd> 移动　<kbd>空格</kbd> 刹车　<kbd>V</kbd> 视角　<kbd>Esc</kbd> 暂停与帮助</div>
+<div id="touch-pad" aria-label="虚拟摇杆">
+  <span class="joy-dir jd-n">▲</span><span class="joy-dir jd-s">▼</span>
+  <span class="joy-dir jd-w">◀</span><span class="joy-dir jd-e">▶</span>
+  <div id="touch-knob"></div>
+</div>
+<div id="touch-actions" aria-label="移动端快捷操控">
+  <button class="t-act" id="t-reset-road" type="button" title="回到最近主干道">回主路</button>
+  <button class="t-act t-brake" id="t-brake" type="button">刹/甩</button>
+  <button class="t-act" id="t-pov" type="button">视角</button>
+  <button class="t-act" id="t-bell" type="button">车铃</button>
+  <button class="t-act" id="t-mount" type="button">下车</button>
+  <button class="t-act" id="t-park" type="button" aria-label="切换跑车泊车挡" aria-pressed="false" hidden>泊车</button>
+</div>
+
+<script type="module" src="./main.js"></script>
+<!-- Cloudflare Web Analytics: only on the published game page. -->
+<script>
+if (location.origin === "https://ccqfyy.github.io" &&
+    ["/Loudi-Campus-3D/", "/Loudi-Campus-3D/index.html"].includes(location.pathname)) {
+  const beacon = document.createElement("script");
+  beacon.type = "module";
+  beacon.src = "https://static.cloudflareinsights.com/beacon.min.js";
+  beacon.setAttribute("data-cf-beacon", '{"token":"9b3dd89437cd4b2888971f10de35f652"}');
+  document.body.appendChild(beacon);
+}
+</script>
+</body>
+</html>
