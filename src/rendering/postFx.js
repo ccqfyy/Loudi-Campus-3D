@@ -88,6 +88,7 @@ export function createPostFx(runtime) {
       extensions: { derivatives: true },
       uniforms: {
         tDepth: { value: null },
+        uDepthSize: { value: new THREE.Vector2() },
         uCamNear: { value: 0.22 },
         uCamFar: { value: 2400.0 },
         uTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(54 * 0.5)) },
@@ -95,7 +96,9 @@ export function createPostFx(runtime) {
       },
       vertexShader: passVert,
       fragmentShader: `
-        uniform sampler2D tDepth;
+        // Preserve depth resolution on mobile GPUs with lowp default samplers.
+        uniform highp sampler2D tDepth;
+        uniform vec2 uDepthSize;
         uniform float uCamNear;
         uniform float uCamFar;
         uniform float uTanHalfFov;
@@ -103,8 +106,14 @@ export function createPostFx(runtime) {
         varying vec2 vUv;
 
         float linearizeDepth(float d) {
-          float z = d * 2.0 - 1.0;
-          return (2.0 * uCamNear * uCamFar) / max(1e-4, uCamFar + uCamNear - z * (uCamFar - uCamNear));
+          return uCamNear / ((1.0 - d) + d * (uCamNear / uCamFar));
+        }
+
+        // Half-resolution fragment centers can land on boundaries between depth
+        // texels. Reconstruct each point at the center of the sampled texel.
+        vec2 depthUv(vec2 uv) {
+          vec2 pixel = clamp(floor(uv * uDepthSize), vec2(0.0), uDepthSize - 1.0);
+          return (pixel + 0.5) / uDepthSize;
         }
 
         vec3 viewPosFromUv(vec2 uv, float linZ) {
@@ -113,31 +122,27 @@ export function createPostFx(runtime) {
         }
 
         float evalTap(vec2 offset, mat2 rot, vec2 uvRad, vec3 pos, vec3 nrm, float worldRad, float bias) {
-          vec2 sUv = clamp(vUv + (rot * offset) * uvRad, vec2(0.001), vec2(0.999));
+          vec2 sUv = depthUv(vUv + (rot * offset) * uvRad);
           float sLinZ = linearizeDepth(texture2D(tDepth, sUv).r);
           vec3 sPos = viewPosFromUv(sUv, sLinZ);
           vec3 v = sPos - pos;
           float dist = length(v);
           float ndotv = dot(nrm, v / max(dist, 1e-4));
-          float rangeCheck = smoothstep(worldRad * 1.85, worldRad * 0.32, dist);
+          float rangeCheck = 1.0 - smoothstep(worldRad * 0.32, worldRad * 1.85, dist);
           return max(0.0, ndotv - bias) * rangeCheck / (1.0 + dist * dist * 0.20);
         }
 
         void main() {
-          float rawD = texture2D(tDepth, vUv).r;
+          vec2 centerUv = depthUv(vUv);
+          float rawD = texture2D(tDepth, centerUv).r;
           float linZ = linearizeDepth(rawD);
-          // Skip sky dome, distant horizon hills, and far aerial-fogged background
-          if (rawD >= 0.9998 || linZ > 150.0) {
-            gl_FragColor = vec4(1.0, clamp(linZ / 200.0, 0.0, 1.0), 0.0, 1.0);
-            return;
-          }
-
-          vec3 pos = viewPosFromUv(vUv, linZ);
+          vec3 pos = viewPosFromUv(centerUv, linZ);
+          // Take derivatives before any neighboring fragment can exit.
           vec3 dPdx = dFdx(pos);
           vec3 dPdy = dFdy(pos);
           vec3 nrm = cross(dPdx, dPdy);
           float nLen = length(nrm);
-          if (nLen < 1e-6) {
+          if (rawD >= 0.9998 || linZ > 150.0 || nLen < 1e-6) {
             gl_FragColor = vec4(1.0, clamp(linZ / 200.0, 0.0, 1.0), 0.0, 1.0);
             return;
           }
@@ -411,6 +416,7 @@ export function createPostFx(runtime) {
       curW = w; curH = h;
       bloomHMat.uniforms.uTexel.value.set(1 / bw, 1 / bh);
       bloomVMat.uniforms.uTexel.value.set(1 / bw, 1 / bh);
+      ssaoMat.uniforms.uDepthSize.value.set(w, h);
       ssaoBlurMat.uniforms.uTexel.value.set(1 / bw, 1 / bh);
     }
 
