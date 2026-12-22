@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
 export function createTraffic({
-    camera, filmTier, worldGrp, crash12, bank6, npcList, footways5, people11, nearbyCars10,
+    camera, filmTier, worldGrp, crash12, bank6, npcList, footways5, pedestrianContacts, nearbyCars,
     getGroundHeight,
   }, runtime) {
-  const stroll5=(()=>{
+  const updateTraffic=(()=>{
     const pi=Math.PI, tau=pi*2, S=THREE.MathUtils.smoothstep;
     const fleet=[],N=npcList.length;
     function layer(g,n,mat=new THREE.MeshStandardMaterial({roughness:.86})){
@@ -78,7 +78,7 @@ export function createTraffic({
       [[.001,-.025],[.174,-.026],[.184,-.012],[.186,.016],[.177,.048],[.174,.102],[.169,.143],[.18,.238],[.198,.345],[.199,.411],[.18,.457],[.117,.498],[.081,.506],[.001,.501]].map(v=>new THREE.Vector2(...v)),18),N+28);
     const X11=new THREE.Vector3(),Y11=X11.clone(),Z11=X11.clone(),base11=X11.clone();
     function human11(a,near,rain){
-      const b=a.rig,k=people11.scale(a);
+      const b=a.rig,k=pedestrianContacts.scale(a);
       if(b?.level){
         const p=b.points;
         X11.subVectors(p[4],p[3]).normalize();Y11.subVectors(p[1],p[0]).normalize();
@@ -213,7 +213,7 @@ export function createTraffic({
     }
     function town9(t,dt,rain,hr){
       const total=runtime.loop727.dist,point=runtime.loop727.point,night=hr>18.65||hr<6.4;
-      carsSeen9=athletesSeen9=0;nearbyCars10.length=0;
+      carsSeen9=athletesSeen9=0;nearbyCars.length=0;
       for(const car of cars9)if(car.s<0)car.s=(total*car.i/8+42)%total;
       for(const car of cars9){
         const state=car.item12?.status||0;
@@ -248,7 +248,7 @@ export function createTraffic({
         car.speed+=THREE.MathUtils.clamp(target-car.speed,-6.5*dt,1.84*dt);
         car.s=(car.s-dt*car.speed+total)%total;car.spin+=dt*car.speed/.302;
         if(!runtime.job&&Math.abs(dist)<16&&Math.abs(side)<12){
-          car.cx=x;car.cy=-z;car.sn=-u;car.cs=-v;nearbyCars10.push(car);
+          car.cx=x;car.cy=-z;car.sn=-u;car.cs=-v;nearbyCars.push(car);
         }
         if(!runtime.job)crash12.watch(car,'car',x,-z,yaw,u*car.speed,-v*car.speed);
         }
@@ -303,13 +303,13 @@ export function createTraffic({
       }
       const closed=rain||hr<6||hr>20.8;
       function athlete(i,x,y,yaw,phase,walk,ball=0){
-        const a=people11.athletes[i],busy=a.rig||a.home11;
+        const a=pedestrianContacts.athletes[i],busy=a.rig||a.home11;
         if(a.hidden12)return;
         if(busy){
-          a.delay+=dt;people11.tick(a,dt);if(a.hidden12)return;x=a.x;y=a.y;ball=a.ball=0;
+          a.delay+=dt;pedestrianContacts.tick(a,dt);if(a.hidden12)return;x=a.x;y=a.y;ball=a.ball=0;
         }else{
           if(closed||(night&&i>=4&&i<10)){a.initial=false;return}
-          if(a.initial&&people11.blocked(a,x,y)){
+          if(a.initial&&pedestrianContacts.blocked(a,x,y)){
             a.delay+=dt;x=a.x;y=a.y;a.walk=0;
           }else{
             Object.assign(a,{x,y,yaw,phase,walk,ball,initial:true,base:ball?.101:.078});
@@ -317,7 +317,7 @@ export function createTraffic({
         }
         const d=(x-camera.position.x)**2+(y+camera.position.z)**2+camera.position.y**2;
         if(d>(runtime.currentQuality==='low'?59:111)**2)return;
-        people11.register(a);
+        pedestrianContacts.register(a);
         shadow9(i+8,x,a.base+.051,-y,a.yaw,.986,1.28);
         human11(a,d<29*29,false);
         athletesSeen9++;
@@ -329,7 +329,7 @@ export function createTraffic({
       }
       // Same two straights and semicircles as the six marked lanes.
       for(let i=0;i<10;i++){
-        const now11=t-people11.athletes[i].delay;
+        const now11=t-pedestrianContacts.athletes[i].delay;
         const R=37.175+1.35*(i%5),L=84.4,H=L+pi*R;
         const speed=2.74+(i%5)*.22,d=(now11*speed+31.1*(i%5)+Math.floor(i/5)*H)%(H*2);
         const b=d%H,sign=d<H?1:-1,angle=Math.max(0,b-L)/R;
@@ -337,9 +337,9 @@ export function createTraffic({
         athlete(i,x,y,angle+(sign<0?pi:0),now11*speed*2.84+i,1.17);
       }
       for(const [j,x,y] of [[0,145.5,43],[1,521,189],[2,499.33,225]]){
-        const now11=t-people11.athletes[10+2*j].delay,phase=now11*4.48+j*2.5,drift=Math.sin(now11*.91+j);
+        const now11=t-pedestrianContacts.athletes[10+2*j].delay,phase=now11*4.48+j*2.5,drift=Math.sin(now11*.91+j);
         athlete(10+2*j,x+drift,y-1.2,0,phase,.22,1.055+.165*Math.abs(Math.sin(phase)));
-        const other11=t-people11.athletes[11+2*j].delay;athlete(11+2*j,x+Math.sin(other11*.91+j)*.7,y+.85,pi,other11*3.13,.27);
+        const other11=t-pedestrianContacts.athletes[11+2*j].delay;athlete(11+2*j,x+Math.sin(other11*.91+j)*.7,y+.85,pi,other11*3.13,.27);
       }
     }
     function passBikes8(dt,rain,hr){
@@ -350,7 +350,7 @@ export function createTraffic({
         const state=b.item12?.status||0;
         if(b.rider12){
           const a=b.rider12;
-          people11.tick(a,dt);
+          pedestrianContacts.tick(a,dt);
           if(a.hidden12)b.rider12=null;
           else if((a.x-camera.position.x)**2+(a.y+camera.position.z)**2<135**2)human11(a,true,false);
         }
@@ -482,20 +482,20 @@ export function createTraffic({
           runtime._csDummy.updateMatrix();runtime.contactShadowIM.setMatrixAt(N+33+j,runtime._csDummy.matrix);
         }
       }
-      crash12.advance(dt);people11.start(dt);
+      crash12.advance(dt);pedestrianContacts.start(dt);
       for(const a of npcList){a.show=false;if(a.hidden12)continue;
         const w=a.way,k=w.use;
         let density=k==='meal'?.27+.78*food:k==='sport'?.35+.64*play:k==='class'?.53+.53*classHour:k==='gate'?.88:k==='lake'?.75:.86;
         if(!a.rig&&!a.home11&&a.priority>density*(1-.78*dark)*(rain?.84:1))continue;
         active++;
         if(a.rig||a.home11){
-          people11.tick(a,dt);if(a.hidden12)continue;
+          pedestrianContacts.tick(a,dt);if(a.hidden12)continue;
         }else{
           const reading=!rain&&a.id%6===1&&Math.sin(now*.42+a.id*1.77)>.925;
           a.check8=(a.check8||0)+((reading?1:0)-(a.check8||0))*Math.min(1,dt*5);
           const pace=a.speed*(rain?1.19:1),step=pace*dt*(1-a.check8*.93);
           let p=read(a,a.d+step);
-          if(a.yaw!==null&&people11.blocked(a,p.x,p.y)){
+          if(a.yaw!==null&&pedestrianContacts.blocked(a,p.x,p.y)){
             p=read(a,a.d);a.walk=0;
           }else{
             a.walk=dt?step/(dt*pace):0;
@@ -509,13 +509,13 @@ export function createTraffic({
         }
         const x=a.x,y=a.y,footZ6=a.base,D=(x-camera.position.x)**2+(y+camera.position.z)**2+camera.position.y**2;
         if(D>(runtime.currentQuality==='low'?82:filmTier(runtime.currentQuality)?157:122)**2)continue;
-        people11.register(a);
+        pedestrianContacts.register(a);
         if((x-runtime.player.x)**2+(y-runtime.player.y)**2<36)nearCount++;
         visible++;
         const down=a.rig?.level,fade=a.rig?.flying?.52:1;
         runtime._csDummy.position.set(x,footZ6+.022,-y);runtime._csDummy.rotation.set(0,a.yaw,0);runtime._csDummy.scale.set(fade*(down?1.48:.85),1,fade*(down?1.88:1.02));runtime._csDummy.updateMatrix();
         runtime.contactShadowIM.setMatrixAt(1+a.id,runtime._csDummy.matrix);
-        root.position.set(x,footZ6,-y);root.scale.setScalar(people11.scale(a));
+        root.position.set(x,footZ6,-y);root.scale.setScalar(pedestrianContacts.scale(a));
         root.rotation.set(0,a.yaw,0);root.updateMatrix();
         if(rain&&!a.rig)underCover++;
         if(D>(runtime.currentQuality==='low'?32:52)**2&&!a.rig){
@@ -540,5 +540,5 @@ export function createTraffic({
       runtime.contactShadowIM.instanceMatrix.needsUpdate=true
     }
   })();
-  return stroll5;
+  return updateTraffic;
 }

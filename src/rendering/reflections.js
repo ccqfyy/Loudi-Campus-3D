@@ -1,3 +1,4 @@
+import { fullTriangleIndex } from './staticCells.js';
 import * as THREE from 'three';
 
 export function createReflections({
@@ -74,7 +75,9 @@ export function createReflections({
     };
     mark6(cherryCanopies,'255,0,255');mark6(ginkgoCanopies,'255,255,0');
     const shade=new THREE.CanvasTexture(cv);shade.flipY=false;
-    const data=new Uint8Array(384*288*4);
+    const compact = runtime.renderer.capabilities.isWebGL2;
+    const channels = compact ? 1 : 4;
+    const data = new Uint8Array(384 * 288 * channels);
     for(let j=0;j<288;j++)for(let i=0;i<384;i++){
       const x=528+(i+.5)*.25,z=6+(j+.5)*.25;
       let d2=484;
@@ -84,9 +87,9 @@ export function createReflections({
         d2=Math.min(d2,(xx-t*u)**2+(yy-t*v)**2)
       }
       const ds=Math.min(Math.sqrt(d2),Math.hypot(x-541,z-56)-5.75,Math.hypot(Math.max(0,Math.abs(x-532)-5),Math.max(0,Math.abs(z-56)-1.7)));
-      data[(j*384+i)*4]=Math.round(Math.max(0,ds)/22*255);
+      data[(j*384+i)*channels]=Math.round(Math.max(0,ds)/22*255);
     }
-    const field=new THREE.DataTexture(data,384,288,THREE.RGBAFormat);
+    const field=new THREE.DataTexture(data,384,288,compact ? THREE.RedFormat : THREE.RGBAFormat);
     field.minFilter=field.magFilter=THREE.LinearFilter;field.needsUpdate=true;
     const rt=new THREE.WebGLRenderTarget(448,256,{depthBuffer:true,stencilBuffer:false});
     const uni={uCar8:{value:new THREE.Vector4()},uLamp8:{value:new THREE.Vector2()},uLeaf6:{value:0},uMir5:{value:rt.texture},uInv5:{value:new THREE.Vector2()},uMirMix5:{value:0},uDark5:{value:0},uShade5:{value:shade}};
@@ -250,16 +253,22 @@ uniform float uMirMix5,uDark5,uLeaf6;
       function v(x,y,z,r,g,b,kind){pos.push(x,y,z);col.push(r,g,b);attr.push(kind)}
       for(const o of batchedStaticGrp.children){
         const m=o.material;
-        if(!o.isMesh||o.isInstancedMesh||(o.geometry.index&&!o.geometry.userData.stream5)||m.transparent||!m.isMeshStandardMaterial||m===M.asphalt||m===M.plazaGranite||m===M.grass)continue;
+        if(!o.isMesh||o.isInstancedMesh||m.transparent||!m.isMeshStandardMaterial||m===M.asphalt||m===M.plazaGranite||m===M.grass)continue;
         const geo=o.geometry.attributes,p=geo.position.array,d=geo.color?.array;
         const rgb=palette.get(m)||m.color.toArray(),kind=m===M.glassWin||m===M.glassBlue?1:0;
-        for(let i=0;i<p.length;i+=9){
-          if(i%2304===0)yield;
-          if(Math.max(p[i+1],p[i+4],p[i+7])<.35)continue;
-          const x=p[i+3]-p[i],y=p[i+4]-p[i+1],z=p[i+5]-p[i+2],X=p[i+6]-p[i],Y=p[i+7]-p[i+1],Z=p[i+8]-p[i+2];
+        const indices = fullTriangleIndex(o.geometry);
+        const count = indices?.length ?? geo.position.count;
+        for (let t = 0; t < count; t += 3) {
+          if (t % 768 === 0) yield;
+          const i = 3 * (indices ? indices[t] : t);
+          const j = 3 * (indices ? indices[t + 1] : t + 1);
+          const k = 3 * (indices ? indices[t + 2] : t + 2);
+          if (Math.max(p[i+1],p[j+1],p[k+1]) < .35) continue;
+          const x=p[j]-p[i],y=p[j+1]-p[i+1],z=p[j+2]-p[i+2];
+          const X=p[k]-p[i],Y=p[k+1]-p[i+1],Z=p[k+2]-p[i+2];
           const area=(y*Z-z*Y)**2+(z*X-x*Z)**2+(x*Y-y*X)**2;
           if(area<(p[i]>529&&p[i]<553&&p[i+2]>48&&p[i+2]<65?.003:.28))continue;
-          for(let j=i;j<i+9;j+=3)v(p[j],p[j+1],p[j+2],d?d[j]:rgb[0],d?d[j+1]:rgb[1],d?d[j+2]:rgb[2],kind);
+          for (const q of [i,j,k]) v(p[q],p[q+1],p[q+2],d?d[q]:rgb[0],d?d[q+1]:rgb[1],d?d[q+2]:rgb[2],kind);
         }
       }
       // Trees and canopy outlines in the same pass, no per-tree draws.

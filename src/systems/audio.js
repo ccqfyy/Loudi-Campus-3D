@@ -1,5 +1,6 @@
-export function createAudio({ quiet5, getGroundHeight, transmission9, rpm9 }, runtime) {
-  function ear5(ctx){
+import { gearForSpeed, engineRpm } from './vehiclePhysics.js';
+export function createAudio({ shouldMute, getGroundHeight }, runtime) {
+  function startAudio(ctx){
     const output=ctx.createGain(),room=ctx.createBiquadFilter();room.type='lowpass';room.frequency.value=9500;
     output.gain.value=0;output.connect(room).connect(ctx.destination);
     const n=ctx.createBuffer(1,Math.floor(ctx.sampleRate*3.4),ctx.sampleRate),noise=n.getChannelData(0);
@@ -45,7 +46,7 @@ export function createAudio({ quiet5, getGroundHeight, transmission9, rpm9 }, ru
       muted=m;output.gain.cancelScheduledValues(ctx.currentTime);params(output.gain,m?0:.64,m?.026:.16);
     }
     function tick(dt){
-      mute(quiet5());if(muted)return;
+      mute(shouldMute());if(muted)return;
       const x=runtime.player.x,y=runtime.player.y,t=ctx.currentTime,inside=!!runtime.currentIndoorVenue,wet=runtime.currentWeather==='rain';
       const span=Math.hypot(x-prevX,y-prevY),travel=span<4?span:0;prevX=x;prevY=y;
       const riding=runtime.isMounted&&runtime.camMode===4&&!runtime.loop727.onboard,motion=(riding||runtime.loop727.onboard)?Math.min(1,travel/(Math.max(.01,dt)*9.6)):0;
@@ -69,10 +70,10 @@ export function createAudio({ quiet5, getGroundHeight, transmission9, rpm9 }, ru
         }
       }
       const car9=riding&&runtime.activeVehicle.userData.type==='sport'&&!runtime.doorTransit;
-      const kmh=Math.abs(runtime.player.speed)*3.6,g9=car9?transmission9(kmh):0;
+      const kmh=Math.abs(runtime.player.speed)*3.6,g9=car9?gearForSpeed(kmh):0;
       if(g9&&gear9&&gear9!==g9&&t>shift9+.32){shift9=t;pulse(184,53,.105,.067);pulse(743,255,.082,.038,-.13,0,'noise')}
       gear9=g9;
-      const rev9=rpm9(kmh)/30;
+      const rev9=engineRpm(kmh)/30;
       for(const harmonic of motor9)harmonic(rev9+.44*Math.sin(t*12),car9?(.36+Math.min(1,kmh/66)*.57)*(t-shift9<.10?.33:1):0);
       skid9(car9&&runtime.isDrifting?Math.min(.155,.028*Math.abs(runtime.driftSlipLat)):0,0,1370+kmh*8);
       if(riding&&!car9&&motion>.05){
@@ -102,5 +103,5 @@ export function createAudio({ quiet5, getGroundHeight, transmission9, rpm9 }, ru
         srcs.clear();setTimeout(()=>{room.disconnect();output.disconnect()},240)
       }}
   }
-  return ear5;
+  return startAudio;
 }

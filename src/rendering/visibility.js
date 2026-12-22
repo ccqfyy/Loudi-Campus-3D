@@ -44,6 +44,82 @@ function upload(attribute, count) {
   attribute.needsUpdate = true;
 }
 
+function swapInstances({ array, itemSize }, a, b) {
+  for (let i = a * itemSize, j = b * itemSize; i < (a + 1) * itemSize; i++, j++) {
+    const value = array[i];
+    array[i] = array[j];
+    array[j] = value;
+  }
+}
+
+// The forest and street props have world-space transforms. Keep visible
+// instances at the front of their own buffers, without copying the full set.
+function createInstanceStream(mesh, parts) {
+  const { instanceMatrix, instanceColor, geometry, count } = mesh;
+  instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  instanceColor?.setUsage(THREE.DynamicDrawUsage);
+  const matrix = new THREE.Matrix4(), projection = new THREE.Matrix4();
+  const frustum = new THREE.Frustum(), sphere = new THREE.Sphere();
+  const position = new THREE.Vector3(), rotation = new THREE.Quaternion();
+  const maxMove = 3, maxTurn = .04, minDot = Math.cos(maxTurn / 2);
+  geometry.computeBoundingSphere();
+  let maxScale = 0;
+  for (let i = 0; i < count; i++) {
+    mesh.getMatrixAt(i, matrix);
+    maxScale = Math.max(maxScale, matrix.getMaxScaleOnAxis());
+  }
+  const radius = maxScale * (geometry.boundingSphere.radius + geometry.boundingSphere.center.length());
+  let previousRevision = -1;
+
+  return (view, low, revision) => {
+    // Higher tiers also draw shadows from off-screen props.
+    if (parts && !low) {
+      if (mesh.count < count) {
+        mesh.count = count;
+        upload(instanceMatrix, count);
+        if (instanceColor) upload(instanceColor, count);
+      }
+      previousRevision = -1;
+      return;
+    }
+    if (revision === previousRevision && projection.equals(view.projectionMatrix) &&
+        position.distanceToSquared(view.position) < maxMove ** 2 && Math.abs(rotation.dot(view.quaternion)) > minDot) return;
+    previousRevision = revision;
+    projection.copy(view.projectionMatrix);
+    position.copy(view.position);
+    rotation.copy(view.quaternion);
+    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(projection, view.matrixWorldInverse));
+    let visible = 0, swapped = false;
+    for (let i = 0; i < count; i++) {
+      sphere.center.fromArray(instanceMatrix.array, i * 16 + 12);
+      const distance = position.distanceTo(sphere.center);
+      // Cover movement and camera roll until the next update. Also keep the
+      // rear camera's entire range plus room for the chase camera and props.
+      sphere.radius = radius + maxMove + maxTurn * distance;
+      if (distance > 120 && !frustum.intersectsSphere(sphere)) continue;
+      if (i !== visible) {
+        swapInstances(instanceMatrix, i, visible);
+        if (instanceColor) swapInstances(instanceColor, i, visible);
+        if (parts) {
+          // Collisions write to part.i, including while a prop is tumbling.
+          const displaced = parts[visible];
+          parts[visible] = parts[i];
+          parts[i] = displaced;
+          if (parts[visible]) parts[visible].i = visible;
+          if (displaced) displaced.i = i;
+        }
+        swapped = true;
+      }
+      visible++;
+    }
+    if (swapped || visible > mesh.count) {
+      upload(instanceMatrix, visible);
+      if (instanceColor) upload(instanceColor, visible);
+    }
+    mesh.count = visible;
+  };
+}
+
 export function createVisibility({
     scene, camera, filmTier, M, worldGrp, crash12, bldGrp, vegGrp, camTreeObstacles,
     syncParkedVehicleInstances, batchedStaticGrp,
@@ -54,13 +130,28 @@ export function createVisibility({
     const fx=new THREE.InstancedMesh(thinTrunk,M.bark,camTreeObstacles.length+10);
     fx.frustumCulled=false; fx.count=0; scene.add(fx);
     const leafSet=new Set([M.camphorLeaf,M.cherryLeaf,M.osmanthusLeaf,M.ginkgoLeaf,M.metasequoiaLeaf]);
-    const crowns = [];
+    const crowns = [], streams = [];
+    const partsByMesh = new Map();
+    for (const item of crash12.catalog ?? []) {
+      for (const part of item.parts) {
+        const mesh = part.obj;
+        if (!mesh.userData.loose12 || mesh.count < 32 || mesh.material.transparent) continue;
+        if (mesh.parent !== scene && mesh.parent !== bldGrp && mesh.parent !== vegGrp && mesh.parent !== worldGrp) continue;
+        if (!partsByMesh.has(mesh)) partsByMesh.set(mesh, new Array(mesh.count));
+        partsByMesh.get(mesh)[part.i] = part;
+      }
+    }
+    for (const [mesh, parts] of partsByMesh) streams.push(createInstanceStream(mesh, parts));
     const gather=o=>{
       if(!o.isInstancedMesh||o.count<10||o.userData.loose12)return;
+      if(o.userData.horizon){
+        streams.push(createInstanceStream(o));
+        return;
+      }
       const bark=o.material===M.bark, leaf=leafSet.has(o.material);
       const detail=o.material===M.darkMetal && o.count>1000||o.userData.buildingKit6;
       const block=o.geometry.type==='BoxGeometry' && o.count>=450;
-      if(!bark&&!leaf&&!detail&&!block&&!o.userData.horizon)return;
+      if(!bark&&!leaf&&!detail&&!block)return;
       const raw=o.instanceMatrix.array.slice(), cols=o.instanceColor?.array.slice(), cells=new Map();
       for(let i=0;i<o.count;i++){
         const x=raw[i*16+12], z=raw[i*16+14], u=Math.floor(x/32)*32+16, w=Math.floor(z/32)*32+16;
@@ -86,6 +177,7 @@ export function createVisibility({
     return function(view=camera){
       const p=view.position;
       view.getWorldDirection(f);
+      for (const stream of streams) stream(view, runtime.currentQuality === 'low', crash12.revision);
       if(rev12===crash12.revision&&prev.distanceToSquared(p)<12 && dir.dot(f)>.994 && quality===runtime.currentQuality && view.aspect===aspect&&Math.abs(previousFov9-view.fov)<1.5)return;
       const force = rev12 !== crash12.revision || quality !== runtime.currentQuality;
       rev12=crash12.revision;previousFov9=view.fov;
@@ -100,7 +192,7 @@ export function createVisibility({
       const farArr=fx.instanceMatrix.array;
       for(const g of groups){
         const {o,bark,leaf,detail,raw,cols}=g;
-        const maxD=o.userData.horizon ? Infinity : detail?(low?74:high?231:157):(bark||leaf?(low?225:high?485:370):(low?216:high?590:464));
+        const maxD=detail?(low?74:high?231:157):(bark||leaf?(low?225:high?485:370):(low?216:high?590:464));
         const arr=o.instanceMatrix.array, ca=o.instanceColor?.array;
         let n=0, farCount=0;
         const far = g.far;

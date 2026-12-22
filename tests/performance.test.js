@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { chooseInitialQuality, createFrameBudget } from '../src/rendering/quality.js';
 import { createEconomyMaterials } from '../src/rendering/economy.js';
-import { createStaticCells } from '../src/rendering/staticCells.js';
+import { createStaticCells, fullTriangleIndex } from '../src/rendering/staticCells.js';
 
 test('initial quality respects hardware limits even on a large desktop viewport', () => {
   assert.equal(chooseInitialQuality({software:true}), 'low');
@@ -77,4 +77,24 @@ test('distant tiny faces are dropped only on low, structural faces and aerial vi
   eye.y=100;
   stream(eye,forward,.5,12,true);
   assert.equal(geometry.drawRange.count,9000);
+});
+
+test('lake reflections keep every indexed face while the main camera culls cells', () => {
+  const geometry = new THREE.PlaneGeometry(360, 360, 40, 40).rotateX(-Math.PI / 2);
+  const faces = array => {
+    const result = [];
+    for (let i = 0; i < array.length; i += 3) result.push(array.slice(i, i + 3).join(','));
+    return result.sort();
+  };
+  const original = faces(geometry.index.array);
+  const stream = createStaticCells([new THREE.Mesh(geometry)], {capabilities:{isWebGL2:true}});
+  assert.ok(fullTriangleIndex(geometry) instanceof Uint16Array);
+  for (const z of [-1, 1, -1]) {
+    stream(new THREE.Vector3(), new THREE.Vector3(0,0,z), .5, 12, true);
+    assert.ok(geometry.drawRange.count > 0 && geometry.drawRange.count < geometry.index.count);
+    assert.deepEqual(faces(fullTriangleIndex(geometry)), original);
+    const active = geometry.index.array.subarray(0, geometry.drawRange.count);
+    assert.ok(active.some(i => geometry.attributes.position.getZ(i) * z > 150));
+    assert.ok(!active.some(i => geometry.attributes.position.getZ(i) * z < -150));
+  }
 });

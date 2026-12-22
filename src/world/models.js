@@ -107,6 +107,7 @@ function createInstancedBatcher() {
       bookTeal: new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.68 }),
     };
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const windowColor = new THREE.Color();
     Object.keys(lists).forEach(k => {
       const mats = lists[k];
       if (!mats.length) return;
@@ -116,7 +117,7 @@ function createInstancedBatcher() {
         if (k === "winGlass" || k === "winGlassLit") {
           const v = 0.72 + ((i * 37) % 11) * 0.045;
           const warm = (k === "winGlassLit") ? 1.08 : 0.92;
-          im.setColorAt(i, new THREE.Color(v * warm, v, v * (k === "winGlassLit" ? 0.88 : 1.06)));
+          im.setColorAt(i, windowColor.setRGB(v * warm, v, v * (k === "winGlassLit" ? 0.88 : 1.06)));
         }
       }
       im.instanceMatrix.needsUpdate = true;
@@ -124,7 +125,11 @@ function createInstancedBatcher() {
       im.castShadow = (k === "terracottaBox" || k === "whiteBox" || k === "creamBox");
       im.receiveShadow = true;
       parent.add(im);
+      // setMatrixAt copies every transform into the instance buffer.
+      mats.length = 0;
     });
+    // The AC meshes have already consumed the mounting positions.
+    mounts61.length = 0;
   }
 
   return { lists,push, addRecessedFacade, finalize, mounts61 };

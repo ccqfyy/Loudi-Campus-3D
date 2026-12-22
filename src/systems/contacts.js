@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, parkObstacleDepth }, runtime) {
   // Coordinates on the map are (x,y). Articulated bodies use Three's (x,height,-y).
-  const people11=(()=>{
+  const pedestrianContacts=(()=>{
     const V=THREE.Vector3, M=THREE.MathUtils, sat=M.clamp, ease=M.smoothstep;
     const athletes=Array.from({length:16},(_,i)=>({id:i+11,athlete:true,check8:0,hold:0,show:false,delay:0}));
     const all=npcList.concat(athletes), close=[], bodies=new Set();
@@ -212,5 +212,5 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
     }
     return {start,register,sweep,tick,depths,blocked,scale,athletes,unseat};
   })();
-  return people11;
+  return pedestrianContacts;
 }

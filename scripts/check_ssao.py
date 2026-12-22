@@ -51,6 +51,7 @@ with sync_playwright() as pw:
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
         fx.render(scene, camera);
+        if (gl.getError() !== gl.NO_ERROR) throw new Error("Post-processing failed on " + tier);
         // Isolate horizontal bands from dithering and the smooth vignette.
         const pixels = new Uint8Array(128 * 200 * 4);
         gl.readPixels(128, 25, 128, 200, gl.RGBA, gl.UNSIGNED_BYTE, pixels);

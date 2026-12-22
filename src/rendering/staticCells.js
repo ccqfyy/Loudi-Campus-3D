@@ -1,22 +1,31 @@
 import * as THREE from 'three';
 
-// Batch by material first, then update only the index of visible triangles.
-// Keep full position buffers for lake reflection extraction and picking.
-function partition(position) {
+// Reflections need all faces even when only a few cells are on screen.
+// Each cell views a slice of this same array.
+const fullIndices = new WeakMap();
+export function fullTriangleIndex(geometry) {
+  return fullIndices.get(geometry) ?? geometry.index?.array;
+}
+
+function partition(position, source, full) {
   const groups = new Map();
   const edgeSquared = (a, b) =>
     (position[a] - position[b]) ** 2 +
     (position[a + 1] - position[b + 1]) ** 2 +
     (position[a + 2] - position[b + 2]) ** 2;
 
-  for (let i = 0; i < position.length; i += 9) {
-    const x = (position[i] + position[i + 3] + position[i + 6]) / 3;
-    const z = (position[i + 2] + position[i + 5] + position[i + 8]) / 3;
+  for (let t = 0; t < full.length; t += 3) {
+    const a = source ? source[t] : t;
+    const b = source ? source[t + 1] : t + 1;
+    const c = source ? source[t + 2] : t + 2;
+    const i = 3 * a, j = 3 * b, k = 3 * c;
+    const x = (position[i] + position[j] + position[k]) / 3;
+    const z = (position[i + 2] + position[j + 2] + position[k + 2]) / 3;
     const cx = Math.floor(x / 32) * 32 + 16;
     const cz = Math.floor(z / 32) * 32 + 16;
     // Only cull fine detail at distance. Never cut an elongated wall or
     // road just because its centroid lies beyond the radius of a cell.
-    const extent = Math.max(edgeSquared(i, i+3), edgeSquared(i+3, i+6), edgeSquared(i+6, i));
+    const extent = Math.max(edgeSquared(i, j), edgeSquared(j, k), edgeSquared(k, i));
     const range = extent < .25 ? 85 : extent < 2.56 ? 175 : Infinity;
     const key = cx + ',' + cz + ',' + range;
     let cell = groups.get(key);
@@ -24,15 +33,17 @@ function partition(position) {
       cell = {cx, cz, range, radius: 0, indices: []};
       groups.set(key, cell);
     }
-    const j = i / 3;
-    cell.indices.push(j, j + 1, j + 2);
-    for (let t = i; t < i + 9; t += 3) {
-      const r2 = (position[t] - cx) ** 2 + (position[t + 1] - 10) ** 2 + (position[t + 2] - cz) ** 2;
+    cell.indices.push(a, b, c);
+    for (const q of [i, j, k]) {
+      const r2 = (position[q] - cx) ** 2 + (position[q + 1] - 10) ** 2 + (position[q + 2] - cz) ** 2;
       if (r2 > cell.radius ** 2) cell.radius = Math.sqrt(r2);
     }
   }
+  let cursor = 0;
   return Array.from(groups.values(), cell => {
-    cell.indices = Uint32Array.from(cell.indices);
+    full.set(cell.indices, cursor);
+    cell.indices = full.subarray(cursor, cursor + cell.indices.length);
+    cursor += cell.indices.length;
     return cell;
   });
 }
@@ -44,11 +55,14 @@ export function createStaticCells(meshes, renderer) {
     for (const mesh of meshes) {
       const g = mesh.geometry;
       const positions = g?.attributes?.position;
-      if (mesh.isInstancedMesh || !positions || g.index || positions.count < 9000 || mesh.material.transparent) continue;
-      const cells = partition(positions.array);
-      const index = new THREE.BufferAttribute(new Uint32Array(positions.count), 1);
+      const count = g?.index?.count ?? positions?.count;
+      if (mesh.isInstancedMesh || !positions || count < 9000 || mesh.material.transparent) continue;
+      const IndexArray = positions.count <= 65535 ? Uint16Array : Uint32Array;
+      const full = new IndexArray(count);
+      const cells = partition(positions.array, g.index?.array, full);
+      fullIndices.set(g, full);
+      const index = g.index ?? new THREE.BufferAttribute(new IndexArray(count), 1);
       g.setIndex(index.setUsage(THREE.DynamicDrawUsage));
-      g.userData.stream5 = true;
       pages.push({g, cells});
     }
   }

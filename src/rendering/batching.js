@@ -1,7 +1,7 @@
-import { mergeSolidVertexColored } from "./merge.js";
+import { mergeSolidVertexColored, mergeStaticGeometries } from "./merge.js";
 import * as THREE from 'three';
 
-export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
+export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp, indexed = false }) {
   // =========================================================================
   // 静态场景按材质合批优化器 (BufferGeometry Material Batching — Target < 80 Draw Calls)
   // 自动合并 worldGrp / bldGrp / lotusGrp 中同材质的静态建筑墙体、屋顶、路标、台阶、
@@ -9,78 +9,18 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
   // =========================================================================
   const perfBatchStats = { beforeStaticMeshes: 0, afterBatchedMeshes: 0, mergedBuckets: 0, skippedMeshes: 0 };
 
-  function mergeStaticGeometries(meshList) {
-    const prepared = [];
-    let totalVerts = 0;
-    let hasAnyColor = false;
-
-    for (let i = 0; i < meshList.length; i++) {
-      const m = meshList[i];
-      const srcGeo = m.geometry;
-      if (!srcGeo || !srcGeo.attributes || !srcGeo.attributes.position) continue;
-      const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
-      g.applyMatrix4(m.matrixWorld);
-      // Fix triangle winding if mirrored transform (negative determinant)
-      if (m.matrixWorld.determinant() < 0) {
-        const posArr = g.attributes.position.array;
-        const normArr = g.attributes.normal ? g.attributes.normal.array : null;
-        const uvArr = g.attributes.uv ? g.attributes.uv.array : null;
-        const colArr = g.attributes.color ? g.attributes.color.array : null;
-        for (let v = 0; v < g.attributes.position.count; v += 3) {
-          for (let k = 0; k < 3; k++) {
-            const a = (v + 1) * 3 + k, b = (v + 2) * 3 + k;
-            const tp = posArr[a]; posArr[a] = posArr[b]; posArr[b] = tp;
-            if (normArr) { const tn = normArr[a]; normArr[a] = normArr[b]; normArr[b] = tn; }
-            if (colArr) { const tc = colArr[a]; colArr[a] = colArr[b]; colArr[b] = tc; }
-          }
-          if (uvArr) {
-            for (let k = 0; k < 2; k++) {
-              const a = (v + 1) * 2 + k, b = (v + 2) * 2 + k;
-              const tu = uvArr[a]; uvArr[a] = uvArr[b]; uvArr[b] = tu;
-            }
-          }
-        }
-        g.computeVertexNormals();
-      } else if (!g.attributes.normal) {
-        g.computeVertexNormals();
-      }
-      if (g.attributes.color) hasAnyColor = true;
-      totalVerts += g.attributes.position.count;
-      prepared.push(g);
+  function releaseSources(meshes) {
+    for (const mesh of meshes) {
+      if (mesh._fromIM) continue; // Shared instance geometry is still in use.
+      mesh.removeFromParent();
+      mesh.geometry?.dispose();
     }
-    if (totalVerts === 0) return null;
-
-    const posOut = new Float32Array(totalVerts * 3);
-    const normOut = new Float32Array(totalVerts * 3);
-    const uvOut = new Float32Array(totalVerts * 2);
-    const colOut = hasAnyColor ? new Float32Array(totalVerts * 3) : null;
-    let offset = 0;
-    for (let i = 0; i < prepared.length; i++) {
-      const g = prepared[i];
-      const cnt = g.attributes.position.count;
-      posOut.set(g.attributes.position.array, offset * 3);
-      normOut.set(g.attributes.normal.array, offset * 3);
-      if (g.attributes.uv) uvOut.set(g.attributes.uv.array, offset * 2);
-      if (colOut) {
-        if (g.attributes.color) colOut.set(g.attributes.color.array, offset * 3);
-        else colOut.fill(1.0, offset * 3, (offset + cnt) * 3);
-      }
-      offset += cnt;
-      g.dispose();
-    }
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute("position", new THREE.BufferAttribute(posOut, 3));
-    merged.setAttribute("normal", new THREE.BufferAttribute(normOut, 3));
-    merged.setAttribute("uv", new THREE.BufferAttribute(uvOut, 2));
-    if (colOut) merged.setAttribute("color", new THREE.BufferAttribute(colOut, 3));
-    merged.computeBoundingSphere();
-    return merged;
+    meshes.length = 0;
   }
 
   function batchGroupByMaterial(rootGrp, targetParent, allowSubNoBatch = false) {
     rootGrp.updateMatrixWorld(true);
     const buckets = new Map();
-    const toRemove = [];
 
     function walk(node) {
       if (!node || (!allowSubNoBatch && node.userData && node.userData.noBatch)) return;
@@ -111,7 +51,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
         perfBatchStats.afterBatchedMeshes += b.meshes.length;
         return;
       }
-      const mergedGeo = mergeStaticGeometries(b.meshes);
+      const mergedGeo = mergeStaticGeometries(b.meshes, indexed);
       if (!mergedGeo) return;
       const mergedMesh = new THREE.Mesh(mergedGeo, b.mat);
       mergedMesh.castShadow = b.castShadow;
@@ -120,9 +60,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
       targetParent.add(mergedMesh);
       perfBatchStats.mergedBuckets++;
       perfBatchStats.afterBatchedMeshes++;
-      b.meshes.forEach(m => {
-        if (!m._fromIM) { if (m.parent) m.parent.remove(m); if (m.geometry) m.geometry.dispose(); }
-      });
+      releaseSources(b.meshes);
     });
   }
 
@@ -147,7 +85,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
   }
 
   // Batch worldGrp, bldGrp & vegGrp static meshes together (untextured solid colors -> 2 vertex-colored Draw Calls;
-  // textured/seasonal materials -> 1 Draw Call per material; untextured BoxGeometry InstancedMeshes -> 1 InstancedMesh!)
+  // textured/seasonal materials -> 1 Draw Call per material)
   (function runFullStaticBatch() {
     worldGrp.updateMatrixWorld(true);
     bldGrp.updateMatrixWorld(true);
@@ -155,7 +93,22 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
 
     const combinedBuckets = new Map();
     const solidBuckets = { cast: [], nocast: [] };
-    const unitBoxIMs = [];
+
+    function targetBucket(node) {
+      const mat = node.material;
+      if (isPlainSolidMaterial(mat)) return node.castShadow ? solidBuckets.cast : solidBuckets.nocast;
+      const key = mat.map
+        ? `map:${mat.map.uuid}|a:${mat.alphaTest > 0 ? 1 : 0}|t:${mat.transparent ? 1 : 0}|s:${mat.side}`
+        : mat.uuid;
+      let bucket = combinedBuckets.get(key);
+      if (!bucket) {
+        bucket = { mat, castShadow: false, receiveShadow: false, meshes: [] };
+        combinedBuckets.set(key, bucket);
+      }
+      if (node.castShadow) bucket.castShadow = true;
+      if (node.receiveShadow) bucket.receiveShadow = true;
+      return bucket.meshes;
+    }
 
     function collect(node) {
       if (!node || (node.userData && node.userData.noBatch)) return;
@@ -167,28 +120,11 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
         // directly into the shared static material buckets (keeping high-poly/high-count trees as InstancedMesh!)
         if (node.visible && geo && mat && !Array.isArray(mat) && !node.instanceColor && vCount <= 260 && node.count * vCount <= 65000) {
           const tmpM = new THREE.Matrix4();
-          const worldM = node.matrixWorld;
-          const bakedList = [];
+          const target = targetBucket(node);
           for (let i = 0; i < node.count; i++) {
             node.getMatrixAt(i, tmpM);
-            const mFull = worldM.clone().multiply(tmpM);
-            bakedList.push({ geometry: geo, material: mat, matrixWorld: mFull, castShadow: node.castShadow, receiveShadow: node.receiveShadow, _fromIM: true });
-          }
-          if (isPlainSolidMaterial(mat)) {
-            const target = node.castShadow ? solidBuckets.cast : solidBuckets.nocast;
-            for (let i = 0; i < bakedList.length; i++) target.push(bakedList[i]);
-          } else {
-            const key = mat.map
-              ? `map:${mat.map.uuid}|a:${mat.alphaTest > 0 ? 1 : 0}|t:${mat.transparent ? 1 : 0}|s:${mat.side}`
-              : mat.uuid;
-            let b = combinedBuckets.get(key);
-            if (!b) {
-              b = { mat, castShadow: false, receiveShadow: false, meshes: [] };
-              combinedBuckets.set(key, b);
-            }
-            if (node.castShadow) b.castShadow = true;
-            if (node.receiveShadow) b.receiveShadow = true;
-            for (let i = 0; i < bakedList.length; i++) b.meshes.push(bakedList[i]);
+            const matrixWorld = node.matrixWorld.clone().multiply(tmpM);
+            target.push({ geometry: geo, material: mat, matrixWorld, _fromIM: true });
           }
           if (node.parent) node.parent.remove(node);
           perfBatchStats.bakedPropIMs = (perfBatchStats.bakedPropIMs || 0) + 1;
@@ -203,21 +139,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
           return;
         }
         perfBatchStats.beforeStaticMeshes++;
-        if (isPlainSolidMaterial(mat)) {
-          (node.castShadow ? solidBuckets.cast : solidBuckets.nocast).push(node);
-          return;
-        }
-        const key = mat.map
-          ? `map:${mat.map.uuid}|a:${mat.alphaTest > 0 ? 1 : 0}|t:${mat.transparent ? 1 : 0}|s:${mat.side}`
-          : mat.uuid;
-        let b = combinedBuckets.get(key);
-        if (!b) {
-          b = { mat, castShadow: false, receiveShadow: false, meshes: [] };
-          combinedBuckets.set(key, b);
-        }
-        if (node.castShadow) b.castShadow = true;
-        if (node.receiveShadow) b.receiveShadow = true;
-        b.meshes.push(node);
+        targetBucket(node).push(node);
         return;
       }
       const children = node.children ? node.children.slice() : [];
@@ -232,7 +154,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
     [["cast", true], ["nocast", false]].forEach(([k, castFlag]) => {
       const arr = solidBuckets[k];
       if (!arr.length) return;
-      const mergedGeo = mergeSolidVertexColored(arr);
+      const mergedGeo = mergeSolidVertexColored(arr, indexed);
       if (!mergedGeo) return;
       const m = new THREE.Mesh(mergedGeo, solidBatchMat);
       m.castShadow = castFlag;
@@ -241,9 +163,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
       batchedStaticGrp.add(m);
       perfBatchStats.mergedBuckets++;
       perfBatchStats.afterBatchedMeshes++;
-      arr.forEach(old => {
-        if (!old._fromIM) { if (old.parent) old.parent.remove(old); if (old.geometry) old.geometry.dispose(); }
-      });
+      releaseSources(arr);
     });
 
     // 2a. Pack standalone CanvasTexture signage plaques into ONE shared 2048x1024 Texture Atlas (15-20 DC -> 1 DC!)
@@ -251,7 +171,6 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
     combinedBuckets.forEach((b, key) => {
       if (b.meshes.length <= 8 && b.mat && b.mat.map && b.mat.map.isCanvasTexture && b.mat.map.image) {
         const img = b.mat.map.image;
-        const isRepeating = b.mat.map.wrapS === THREE.RepeatWrapping || b.mat.map.wrapT === THREE.RepeatWrapping;
         const uvsUnit = b.meshes.every(bm => {
           const uv = bm.geometry && bm.geometry.attributes && bm.geometry.attributes.uv;
           if (!uv) return false;
@@ -338,6 +257,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
         if (it.mesh.parent) it.mesh.parent.remove(it.mesh);
         if (it.mesh.geometry) it.mesh.geometry.dispose();
       });
+      signAtlasItems.length = 0;
     }
 
     // 2a2. Merge untextured non-dynamic transparent glass meshes into 1 single vertex-colored glass Draw Call
@@ -349,7 +269,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
       }
     });
     if (glassMeshes.length >= 2) {
-      const gGeo = mergeSolidVertexColored(glassMeshes);
+      const gGeo = mergeSolidVertexColored(glassMeshes, indexed);
       if (gGeo) {
         const gMat = new THREE.MeshStandardMaterial({
           vertexColors: true, transparent: true, opacity: 0.52, roughness: 0.14, metalness: 0.42, side: THREE.DoubleSide
@@ -360,9 +280,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
         perfBatchStats.mergedGlassCount = glassMeshes.length;
         perfBatchStats.mergedBuckets++;
         perfBatchStats.afterBatchedMeshes++;
-        glassMeshes.forEach(m => {
-          if (!m._fromIM) { if (m.parent) m.parent.remove(m); if (m.geometry) m.geometry.dispose(); }
-        });
+        releaseSources(glassMeshes);
       }
     }
 
@@ -372,7 +290,7 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
         perfBatchStats.afterBatchedMeshes += b.meshes.length;
         return;
       }
-      const mergedGeo = mergeStaticGeometries(b.meshes);
+      const mergedGeo = mergeStaticGeometries(b.meshes, indexed);
       if (!mergedGeo) return;
       const mergedMesh = new THREE.Mesh(mergedGeo, b.mat);
       mergedMesh.castShadow = b.castShadow;
@@ -381,44 +299,10 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp }) {
       batchedStaticGrp.add(mergedMesh);
       perfBatchStats.mergedBuckets++;
       perfBatchStats.afterBatchedMeshes++;
-      b.meshes.forEach(m => {
-        if (!m._fromIM) { if (m.parent) m.parent.remove(m); if (m.geometry) m.geometry.dispose(); }
-      });
+      releaseSources(b.meshes);
     });
 
-    // 3. Combine solid-color BoxGeometry InstancedMeshes into 1 single color-instanced InstancedMesh!
-    if (unitBoxIMs.length >= 2) {
-      let totalInst = 0;
-      unitBoxIMs.forEach(im => { totalInst += im.count; });
-      const combinedGeo = new THREE.BoxGeometry(1, 1, 1);
-      const combinedMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.16 });
-      const combinedIM = new THREE.InstancedMesh(combinedGeo, combinedMat, totalInst);
-      combinedIM.castShadow = true;
-      combinedIM.receiveShadow = true;
-      const tmpM = new THREE.Matrix4(), tmpScale = new THREE.Matrix4();
-      const tmpCol = new THREE.Color();
-      let cursor = 0;
-      unitBoxIMs.forEach(im => {
-        const gp = im.geometry.parameters || { width: 1, height: 1, depth: 1 };
-        tmpScale.makeScale(gp.width || 1, gp.height || 1, gp.depth || 1);
-        tmpCol.copy(im.material.color);
-        for (let i = 0; i < im.count; i++) {
-          im.getMatrixAt(i, tmpM);
-          tmpM.multiply(tmpScale);
-          combinedIM.setMatrixAt(cursor, tmpM);
-          combinedIM.setColorAt(cursor, tmpCol);
-          cursor++;
-        }
-        if (im.parent) im.parent.remove(im);
-        if (im.geometry) im.geometry.dispose();
-      });
-      combinedIM.instanceMatrix.needsUpdate = true;
-      if (combinedIM.instanceColor) combinedIM.instanceColor.needsUpdate = true;
-      batchedStaticGrp.add(combinedIM);
-      perfBatchStats.mergedInstancedBoxes = unitBoxIMs.length;
-    }
-
-    // 3b. Also merge textured BoxGeometry InstancedMeshes that share the exact same material (e.g. woodFloor, plazaGranite, darkMetal)
+    // 3. Merge textured BoxGeometry InstancedMeshes that share the exact same material (e.g. woodFloor, plazaGranite, darkMetal)
     const texBoxIMGroups = new Map();
     [worldGrp, bldGrp, vegGrp].forEach(root => {
       root.traverse(n => {

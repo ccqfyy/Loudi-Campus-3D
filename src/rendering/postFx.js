@@ -365,6 +365,9 @@ export function createPostFx(runtime) {
       runtime.renderer.capabilities.isWebGL2 &&
       (runtime.renderer.extensions.get("EXT_color_buffer_float") || runtime.renderer.extensions.get("EXT_color_buffer_half_float"))
     );
+    // The blur reads occlusion and depth. The final pass only reads occlusion.
+    const compactAO = runtime.renderer.capabilities.isWebGL2 &&
+      (!isHdrFloat || runtime.renderer.extensions.has("EXT_color_buffer_float"));
     const rtType = isHdrFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const supportsDepthTex = runtime.renderer.capabilities.isWebGL2 || Boolean(runtime.renderer.extensions && runtime.renderer.extensions.get("WEBGL_depth_texture"));
 
@@ -409,8 +412,8 @@ export function createPostFx(runtime) {
       };
       bloomRTA = new THREE.WebGLRenderTarget(bw, bh, halfOpts);
       bloomRTB = new THREE.WebGLRenderTarget(bw, bh, halfOpts);
-      aoRTA    = new THREE.WebGLRenderTarget(bw, bh, halfOpts);
-      aoRTB    = new THREE.WebGLRenderTarget(bw, bh, halfOpts);
+      aoRTA = new THREE.WebGLRenderTarget(bw, bh, compactAO ? {...halfOpts, format: THREE.RGFormat} : halfOpts);
+      aoRTB = new THREE.WebGLRenderTarget(bw, bh, compactAO ? {...halfOpts, format: THREE.RedFormat} : halfOpts);
       edgeRT=new THREE.WebGLRenderTarget(w,h,{depthBuffer:false,stencilBuffer:false});
       edgeMat.uniforms.px.value.set(1/w,1/h);
       curW = w; curH = h;

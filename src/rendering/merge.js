@@ -1,57 +1,93 @@
 import * as THREE from 'three';
 
-function mergeSolidVertexColored(meshList) {
-  const prepared = [];
-  let totalVerts = 0;
-  for (let i = 0; i < meshList.length; i++) {
-    const m = meshList[i];
-    const srcGeo = m.geometry;
-    if (!srcGeo || !srcGeo.attributes || !srcGeo.attributes.position) continue;
-    const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
-    g.applyMatrix4(m.matrixWorld);
-    if (m.matrixWorld.determinant() < 0) {
-      const posArr = g.attributes.position.array;
-      for (let v = 0; v < g.attributes.position.count; v += 3) {
-        for (let k = 0; k < 3; k++) {
-          const a = (v + 1) * 3 + k, b = (v + 2) * 3 + k;
-          const tp = posArr[a]; posArr[a] = posArr[b]; posArr[b] = tp;
-        }
-      }
-      g.computeVertexNormals();
-    } else if (!g.attributes.normal) {
-      g.computeVertexNormals();
-    }
-    const cnt = g.attributes.position.count;
-    const c = m.material.color || new THREE.Color(0xffffff);
-    const col = new Float32Array(cnt * 3);
-    for (let v = 0; v < cnt; v++) { col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b; }
-    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    totalVerts += cnt;
-    prepared.push(g);
+export function mergeSolidVertexColored(meshes, indexed = false) {
+  return mergeTriangles(meshes, { solid: true, indexed });
+}
+
+export function mergeStaticGeometries(meshes, indexed = false) {
+  return mergeTriangles(meshes, { solid: false, indexed });
+}
+
+// Vehicle models retain their original winding, including mirrored parts.
+export function mergeVehicleGeometry(meshes, inverseParent) {
+  return mergeTriangles(meshes, { solid: true, indexed: true, vehicle: true, inverseParent });
+}
+
+// Keep shared vertices for smooth parts. Flat faces need separate corners.
+function mergeTriangles(meshes, { solid, indexed, vehicle = false, inverseParent }) {
+  const mirrored = matrix => !vehicle && matrix.determinant() < 0;
+  let count = 0, corners = 0;
+  let hasColor = solid;
+  for (const { geometry, matrixWorld } of meshes) {
+    if (!geometry?.attributes?.position) continue;
+    const { position, normal, color } = geometry.attributes;
+    const length = geometry.index?.count ?? position.count;
+    corners += length;
+    const share = indexed && normal && position.count < length && !mirrored(matrixWorld);
+    count += share ? position.count : length;
+    if (color) hasColor = true;
   }
-  if (!totalVerts) return null;
-  const posOut = new Float32Array(totalVerts * 3);
-  const normOut = new Float32Array(totalVerts * 3);
-  const colOut = new Float32Array(totalVerts * 3);
-  let off = 0;
-  for (let i = 0; i < prepared.length; i++) {
-    const g = prepared[i];
-    const cnt = g.attributes.position.count;
-    posOut.set(g.attributes.position.array, off * 3);
-    normOut.set(g.attributes.normal.array, off * 3);
-    colOut.set(g.attributes.color.array, off * 3);
-    off += cnt;
-    g.dispose();
-  }
+  if (!count) return null;
+  const IndexArray = count <= 65535 ? Uint16Array : Uint32Array;
+  const outputIndex = count < corners ? new IndexArray(corners) : null;
+
   const merged = new THREE.BufferGeometry();
-  merged.setAttribute("position", new THREE.BufferAttribute(posOut, 3));
-  merged.setAttribute("normal", new THREE.BufferAttribute(normOut, 3));
-  merged.setAttribute("color", new THREE.BufferAttribute(colOut, 3));
+  const positions = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+  const normals = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+  const uvs = solid ? null : new THREE.BufferAttribute(new Float32Array(count * 2), 2);
+  const colors = hasColor ? new THREE.BufferAttribute(new Float32Array(count * 3), 3) : null;
+  const vector = new THREE.Vector3();
+  const normalMatrix = new THREE.Matrix3();
+  const fallback = new THREE.Color(vehicle ? 0x94a3b8 : 0xffffff);
+  const relative = new THREE.Matrix4();
+  const flip = [0, 1, -1]; // Swap corners B and C, including their UVs and colors.
+  let offset = 0, cursor = 0;
+  for (const { geometry, matrixWorld, material } of meshes) {
+    if (!geometry?.attributes?.position) continue;
+    const { position, normal, uv, color } = geometry.attributes;
+    const matrix = inverseParent ? relative.multiplyMatrices(inverseParent, matrixWorld) : matrixWorld;
+    const reverse = mirrored(matrix);
+    const flat = reverse || !normal;
+    const indices = geometry.index?.array;
+    const size = indices?.length ?? position.count;
+    const share = outputIndex && !flat && position.count < size;
+    const length = share ? position.count : size;
+    if (outputIndex) {
+      for (let i = 0; i < size; i++) outputIndex[cursor++] = offset + (share ? indices[i] : i);
+    }
+    if (!flat) normalMatrix.getNormalMatrix(matrix);
+    const tint = solid && material?.color || fallback;
+
+    for (let i = 0; i < length; i++) {
+      const src = indices && !share ? indices[i] : i;
+      const dst = offset + i + (reverse ? flip[i % 3] : 0);
+      vector.fromBufferAttribute(position, src).applyMatrix4(matrix).toArray(positions.array, dst * 3);
+      if (!flat) vector.fromBufferAttribute(normal, src).applyNormalMatrix(normalMatrix).toArray(normals.array, dst * 3);
+      if (uvs && uv) uvs.copyAt(dst, uv, src);
+      if (colors) {
+        if (!solid && color) colors.copyAt(dst, color, src);
+        else colors.setXYZ(dst, tint.r, tint.g, tint.b);
+      }
+    }
+    if (flat) {
+      // Compute face normals from the transformed, Float32-rounded positions.
+      // subarray shares the output buffers, including the destination normals.
+      const start = offset * 3, end = (offset + length) * 3;
+      merged.setAttribute('position', new THREE.BufferAttribute(positions.array.subarray(start, end), 3));
+      merged.setAttribute('normal', new THREE.BufferAttribute(normals.array.subarray(start, end), 3));
+      merged.computeVertexNormals();
+    }
+    offset += length;
+  }
+
+  if (outputIndex) merged.setIndex(new THREE.BufferAttribute(outputIndex, 1));
+  merged.setAttribute('position', positions);
+  merged.setAttribute('normal', normals);
+  if (uvs) merged.setAttribute('uv', uvs);
+  if (colors) merged.setAttribute('color', colors);
   merged.computeBoundingSphere();
   return merged;
 }
-
-export { mergeSolidVertexColored };
 
 export function mergeBufferGeos(geos) {
   let totalV = 0, totalI = 0;
@@ -62,7 +98,7 @@ export function mergeBufferGeos(geos) {
   const pos = new Float32Array(totalV * 3);
   const norm = new Float32Array(totalV * 3);
   const uv = new Float32Array(totalV * 2);
-  const idx = new Uint32Array(totalI);
+  const idx = totalV <= 65535 ? new Uint16Array(totalI) : new Uint32Array(totalI);
   let vOff = 0, iOff = 0;
   geos.forEach(g => {
     const p = g.attributes.position.array;

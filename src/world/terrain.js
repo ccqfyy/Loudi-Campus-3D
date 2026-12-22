@@ -22,7 +22,7 @@ export function createTerrain({ DATA, streets61, scene, M, colliders }) {
 
   function addBox(parent, cx, cy, z0, sx, sy, sz, mat, rotZ = 0, shadow = true, collide = false) {
     const geo = new THREE.BoxGeometry(sx, sz, sy);
-    if (mat?.userData?.tileSize && mat!==M.skyline && mat!==M.skylineWarm && mat!==M.skylineCool) {
+    if (mat?.userData?.tileSize) {
       applyWorldBoxUVs(geo, sx, sy, sz, mat.userData.tileSize);
     }
     const mesh = new THREE.Mesh(geo, mat);

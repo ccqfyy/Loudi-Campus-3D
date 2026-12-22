@@ -131,7 +131,7 @@ export function createCrashes({ streets61, scene, getGroundHeight, mergeSolidVer
       if(kind==='rider'){
         const o=a.owner;
         const rider=o.rider12={id:o.i,x:a.x,y:a.y,base:ground,yaw:a.yaw,walk:.22,phase:o.phase,check8:0,hold:0,cycle:true,show:true};
-        runtime.people11.unseat(rider,Math.max(3.6,speed*.87),ux,uy,side);
+        runtime.pedestrianContacts.unseat(rider,Math.max(3.6,speed*.87),ux,uy,side);
       }
       enter(a);
       if(a.tree&&!a.tree.status)launch(a.tree,speed,ux,uy,side*.55);

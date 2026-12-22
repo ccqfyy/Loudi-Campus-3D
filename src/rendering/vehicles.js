@@ -1,14 +1,15 @@
+import { mergeVehicleGeometry } from './merge.js';
+import { gearForSpeed, engineRpm } from '../systems/vehiclePhysics.js';
 import * as THREE from 'three';
 
 export function createVehicleRenderer({
-    scene, skyDome, minimapBuildings, motionPreference, camTreeObstacles, parkedVehMat,
-    transmission9, rpm9,
+    scene, skyDome, minimapBuildings, motionPreference, camTreeObstacles, parkedVehMat, M,
   }, runtime) {
   // Capture a small cylindrical strip of nearby silhouettes in world orientation.
   // Five samples/s at most. Head and tail lights do not require a cubemap pass.
   // One shared reverse buffer, populated only when the driver selects reverse.
   const backup9=(()=>{
-    let target=null,display=null,mirror=null,stamp=-9,lastVeh,lastMode=false;
+    let target=null,display=null,mirror=null,stamp=-9,lastVehicleId,lastMode=false;
     const rear=new THREE.PerspectiveCamera(63,2.106,.108,46);
     const aim=new THREE.Vector3(),old=new THREE.Vector3();
     return (veh,t,wide=false)=>{
@@ -48,7 +49,7 @@ export function createVehicleRenderer({
       const low = runtime.currentQuality === 'low';
       const width = low ? 240 : 384;
       const interval = (wide ? .135 : .095) * (low ? 1.6 : 1);
-      if (lastVeh === veh && lastMode === wide && t >= stamp && t - stamp < interval) return result;
+      if (lastVehicleId === veh.id && lastMode === wide && t >= stamp && t - stamp < interval) return result;
       if (target.width !== width) target.setSize(width, Math.round(width / rear.aspect));
       lastMode=wide;
       const oldTarget=runtime.renderer.getRenderTarget(),vis=veh.visible,auto=runtime.renderer.shadowMap.autoUpdate,needs=runtime.renderer.shadowMap.needsUpdate;
@@ -60,7 +61,7 @@ export function createVehicleRenderer({
       try{
         veh.visible=false;runtime.renderer.shadowMap.autoUpdate=false;runtime.renderer.shadowMap.needsUpdate=false;
         skyDome.uniforms.uLinearTarget.value=1;skyDome.mesh.position.copy(rear.position);
-        runtime.renderer.setRenderTarget(target);runtime.renderer.clear();runtime.renderer.render(scene,rear);stamp=t;lastVeh=veh;
+        runtime.renderer.setRenderTarget(target);runtime.renderer.clear();runtime.renderer.render(scene,rear);stamp=t;lastVehicleId=veh.id;
       }finally{
         runtime.renderer.setRenderTarget(oldTarget);veh.visible=vis;skyDome.mesh.position.copy(old);
         skyDome.uniforms.uLinearTarget.value=prevSky;
@@ -267,16 +268,16 @@ export function createVehicleRenderer({
       if(mirrorGroup10.visible)monitor10.material=backup9(veh,t,true);
       second.material=reversing9?backup9(veh,t):screen;
       if(reversing9){reading='';return;}
-      const v=Math.round(Math.abs(runtime.player.speed)*3.6),gear=runtime.player.speed<-.04?'R':v?'D'+transmission9(v):'P';
+      const v=Math.round(Math.abs(runtime.player.speed)*3.6),gear=runtime.player.speed<-.04?'R':v?'D'+gearForSpeed(v):'P';
       if(reading===gear+v)return;reading=gear+v;
       dc.fillStyle='#08141b';dc.fillRect(0,0,512,160);
       dc.textAlign='center';dc.fillStyle='#effff8';dc.font='bold 89px sans-serif';dc.fillText(v,254,101);
       dc.font='bold 26px sans-serif';dc.fillText('km/h',254,132);dc.fillStyle='#fcb875';dc.font='bold 42px sans-serif';dc.fillText(gear,105,88);
       for(let j=0;j<22;j++){
-        dc.fillStyle=j<=rpm9(v)*.0032?(j>17?'#f08559':'#73e3bf'):'#2d4652';
+        dc.fillStyle=j<=engineRpm(v)*.0032?(j>17?'#f08559':'#73e3bf'):'#2d4652';
         dc.fillRect(29+j*21,12,16,9);
       }
-      dc.font='bold 21px sans-serif';dc.fillStyle='#7ae5c7';dc.fillText('×1000',421,103);dc.font='bold 36px sans-serif';dc.fillText((rpm9(v)/1000).toFixed(1),421,76);src.needsUpdate=true;
+      dc.font='bold 21px sans-serif';dc.fillStyle='#7ae5c7';dc.fillText('×1000',421,103);dc.font='bold 36px sans-serif';dc.fillText((engineRpm(v)/1000).toFixed(1),421,76);src.needsUpdate=true;
     }
     ud.sampleLight8=t=>{
       cabin8(t);
@@ -323,12 +324,10 @@ export function createVehicleRenderer({
       }
       tex.needsUpdate=true;
     };
+    return tex; // The paint and glass shaders share this vehicle's reflection strip.
   }
   // Collapse static sub-meshes inside activeVehicle (wheels, chassis, handlebar) -> cuts ~60 Draw Calls to ~10
-  function optimizeActiveVehicle(veh) {
-    if(veh?.userData.type==="sport"){attachPaint8(veh);return veh}
-    if (!veh || veh.userData._optimized) return veh;
-    veh.userData._optimized = true;
+  function batchBike(veh) {
     const ud = veh.userData || {};
     const keepNodes = new Set([
       ud.steerPivot, ud.wFront, ud.wRear, ud.crankPivot, ud.pedalL, ud.pedalR,
@@ -360,35 +359,7 @@ export function createVehicleRenderer({
       });
       const allMeshes = targets.flatMap(t => t.meshes);
       if (allMeshes.length < 2) return;
-      const prepped = [];
-      let totalV = 0;
-      allMeshes.forEach(m => {
-        const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-        const relM = invParent.clone().multiply(m.matrixWorld);
-        g.applyMatrix4(relM);
-        if (!g.attributes.normal) g.computeVertexNormals();
-        const cnt = g.attributes.position.count;
-        const c = m.material.color || new THREE.Color(0x94a3b8);
-        const col = new Float32Array(cnt * 3);
-        for (let i = 0; i < cnt; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
-        g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-        totalV += cnt;
-        prepped.push(g);
-      });
-      const pos = new Float32Array(totalV * 3), norm = new Float32Array(totalV * 3), col = new Float32Array(totalV * 3);
-      let off = 0;
-      prepped.forEach(g => {
-        const c = g.attributes.position.count;
-        pos.set(g.attributes.position.array, off * 3);
-        norm.set(g.attributes.normal.array, off * 3);
-        col.set(g.attributes.color.array, off * 3);
-        off += c;
-        g.dispose();
-      });
-      const merged = new THREE.BufferGeometry();
-      merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      merged.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
-      merged.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const merged = mergeVehicleGeometry(allMeshes, invParent);
       const mOut = new THREE.Mesh(merged, parkedVehMat);
       mOut.castShadow = true; mOut.receiveShadow = true;
       targets.forEach(t => parent.remove(t.root));
@@ -409,7 +380,45 @@ export function createVehicleRenderer({
     mergeChildrenOf(ud.foreR, null);
     mergeChildrenOf(ud.shinL, null);
     mergeChildrenOf(ud.shinR, null);
+  }
+
+  const shared = new Set([parkedVehMat, ...Object.values(M)]);
+  for (const material of shared) {
+    if (!material?.isMaterial) continue;
+    for (const value of Object.values(material)) if (value?.isTexture) shared.add(value);
+  }
+  const resources = new WeakMap();
+  function prepareVehicle(veh) {
+    if (resources.has(veh)) return veh;
+    const owned = new Set();
+    if (veh.userData.type === 'sport') owned.add(attachPaint8(veh));
+    else batchBike(veh);
+    // Capture the dashboard before the shared reverse camera and mirror can
+    // replace its materials. Only the active model's geometry belongs to it.
+    function trackMaterial(material) {
+      if (!material?.isMaterial || shared.has(material) || owned.has(material)) return;
+      owned.add(material);
+      for (const texture of [material.map, material.bumpMap]) {
+        if (texture && !shared.has(texture)) owned.add(texture);
+      }
+    }
+    veh.traverse(({ geometry, material }) => {
+      if (geometry && !shared.has(geometry)) owned.add(geometry);
+      if (Array.isArray(material)) material.forEach(trackMaterial);
+      else trackMaterial(material);
+    });
+    resources.set(veh, owned);
     return veh;
   }
-  return optimizeActiveVehicle;
+
+  function disposeVehicle(veh, replacement) {
+    const owned = resources.get(veh);
+    if (!owned) return;
+    const retained = resources.get(replacement);
+    resources.delete(veh);
+    for (const resource of owned) {
+      if (!retained?.has(resource)) resource.dispose();
+    }
+  }
+  return { prepareVehicle, disposeVehicle };
 }
