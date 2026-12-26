@@ -1,4 +1,4 @@
-export function paintMinimap({ DATA, minimapBuildings, lakePts, mmStaticCanvas }) {
+export function paintMinimap({ DATA, minimapBuildings, lakePts, mmStaticCanvas, structures }) {
   (function buildStaticMinimap() {
     const ctx = mmStaticCanvas.getContext("2d");
     const w = mmStaticCanvas.width, h = mmStaticCanvas.height;
@@ -68,10 +68,25 @@ export function paintMinimap({ DATA, minimapBuildings, lakePts, mmStaticCanvas }
       ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
       ctx.lineWidth = 0.8;
       const bw = sLen(b.sx), bd = sLen(b.sy);
+      if (structures.buildings.get(b.structureId)?.destroyed) {
+        ctx.fillStyle = '#71675c';
+        ctx.strokeStyle = '#c5a47d';
+        ctx.setLineDash([2,2]);
+      }
       ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
       ctx.strokeRect(-bw * 0.5, -bd * 0.5, bw, bd);
       ctx.restore();
     });
+
+    for (const owner of structures.buildings.values()) {
+      if (!owner.fracture) continue;
+      ctx.fillStyle = '#654b42';
+      for (const p of owner.fracture.hits) {
+        ctx.beginPath();
+        ctx.arc(sx(p.x),sy(-p.z),Math.max(1.6,sLen(3.5)),0,Math.PI*2);
+        ctx.fill();
+      }
+    }
 
     // Landmark pins
     ctx.fillStyle = "#fbbf24";

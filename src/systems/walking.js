@@ -7,7 +7,7 @@ export function createWalking({
   // Pedestrian rig and camera are deliberately separate from the cyclist and aerial cameras.
   const walking = {
     walkPov: 'first', walkEffective: 'first', walkArm: 0, walkCameraYaw: 0, walkStride: 0,
-    orbitYaw: 0, orbitDragging: false, orbitX: 0, walkDrive: 0,
+    armed: false, zoom: false, orbitYaw: 0, orbitDragging: false, orbitX: 0, walkDrive: 0, strafe: 0,
   };
   const walkRig=new THREE.Group();walkRig.name="月塘步行信使";walkRig.visible=false;scene.add(walkRig);
   walkRig.add(courier8.mesh);
@@ -23,25 +23,36 @@ export function createWalking({
   function setWalkCamera(dt,snap=false){
     const x=player.x,y=player.y,z=player.z;
     // Check the known interior volumes directly; the HUD's venue flag may be one frame behind an entry.
-    const sheltered=(Math.abs(x-362)<11&&y>38&&y<83&&z<5)||
-      (Math.abs(x-332)<37&&Math.abs(y-205)<28&&z<12)||(x>525&&x<549&&Math.abs(y+56)<5);
-    if(snap){walking.walkCameraYaw=player.yaw;walking.orbitDragging=false;walking.orbitYaw=0;}
-    else{
+    const sheltered=drivingRestrictedHall(x,y,z)||(x>525&&x<549&&Math.abs(y+56)<5);
+    if(snap){
+      if (!walking.armed) walking.walkCameraYaw=player.yaw;
+      walking.orbitDragging=false;walking.orbitYaw=0;
+    } else if (!walking.armed) {
       if(!walking.orbitDragging)walking.orbitYaw*=Math.exp(-6*dt);
       const angle=player.yaw+walking.orbitYaw-walking.walkCameraYaw;
       walking.walkCameraYaw+=Math.atan2(Math.sin(angle),Math.cos(angle))*(1-Math.exp(-12*dt));
     }
-    const ideal=sheltered?2.26:3.62;
-    const safe=walking.walkPov==='third'?walkMaxArm(walking.walkCameraYaw,ideal):0;
+    const ideal=walking.armed ? (walking.zoom ? 1.32 : 2.62) : sheltered?2.26:3.62;
+    const offset = walking.zoom ? Math.min(.5, .2 + camera.aspect*.24) : Math.min(.65, camera.aspect*.82);
+    const shoulder = walking.armed ? offset : 0;
+    const safe = walking.walkPov === 'third' ? walkMaxArm(walking.walkCameraYaw, ideal, x, y, z, shoulder, player.pitch) : 0;
     walking.walkArm=snap?0:walking.walkArm;
     const newArm=snap?safe:Math.min(safe,walking.walkArm+(safe-walking.walkArm)*(1-Math.exp(-9.5*dt)));
     walking.walkArm=walking.walkPov==='third'?newArm:0;
     const visible=walking.walkPov==='third'&&safe>(walking.walkEffective==='third'?.82:1.12);
     walking.walkEffective=visible?'third':'first';
     if(visible&&walking.walkArm<.8)walking.walkArm=Math.min(safe,.82);
-    const fov=visible?58:54;
+    const fov=walking.zoom ? 39 : visible?58:54;
     if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
-    if(visible){
+    if (walking.armed) {
+      camera.rotation.set(player.pitch, walking.walkCameraYaw, 0, 'YXZ');
+      camera.position.set(x, z+1.65, -y);
+      if (visible) {
+        camera.translateX(shoulder);
+        camera.translateZ(walking.walkArm);
+        camera.position.y = Math.max(z+.5, camera.position.y+.16);
+      }
+    } else if(visible){
       camera.position.set(player.x+Math.sin(walking.walkCameraYaw)*walking.walkArm,player.z+1.22+.33*walking.walkArm,-player.y+Math.cos(walking.walkCameraYaw)*walking.walkArm);
       camera.lookAt(player.x-Math.sin(walking.walkCameraYaw)*1.14,player.z+1.38+THREE.MathUtils.clamp(player.pitch,-.55,.5)*1.7,-player.y-Math.cos(walking.walkCameraYaw)*1.14);
     }else{
@@ -85,7 +96,7 @@ export function createWalking({
     Object.assign(bodyMotion,{lift:0,impact:0,wasAir:false,yaw:0,tilt:0,idle:0,air:0});
     for(const b of walkerArms){b.wrist.rotation.set(0,0,0);b.clav.rotation.set(0,0,0);}
     backpack.scale.setScalar(1);previousPace=walkInertia=0;
-    walking.walkDrive=0;walkTurnAxis=0;
+    walking.strafe=walking.walkDrive=0;walkTurnAxis=0;
     walkerUpper.rotation.set(0,0,0);walkerNeck.rotation.set(0,0,0);
     for(const leg of walkerLegs)leg.shoe.rotation.set(0,0,0);
   }
@@ -215,6 +226,11 @@ export function createWalking({
     previousPace=gait.pace;walkInertia+=(accel9-walkInertia)*(1-Math.exp(-7*dt));
     const impulse9=walkInertia*.022*(reverse?-1:1);
     walkerUpper.rotation.set(gait.chestPitch-impulse9-.12*m.air-.68*m.impact,gait.chestYaw+glance10*.24,gait.chestRoll+.03*turn*run);
+    if (walking.armed) {
+      // Keep the shoulders on the sight line while the feet finish a turn.
+      walkerUpper.rotation.y = gaitAngle(walking.walkCameraYaw - player.yaw) - walkerSpine.rotation.y;
+      walkerUpper.rotation.x += player.pitch * .36;
+    }
     walkerNeck.position.y=.555+.0025*Math.sin(gait.clock*2.6);
     const lag9=1-Math.exp(-9*dt);
     backpack.rotation.x+=(-.018-.11*transfer*active-.8*Math.abs(impulse9)-backpack.rotation.x)*lag9;
@@ -226,6 +242,7 @@ export function createWalking({
     walkerUpper.rotation.x+=.009*Math.sin(gait.clock*2.55)*rest8;
     walkerNeck.rotation.set(-gait.chestPitch*.65+.012*rest8*Math.cos(gait.clock*1.36),
        .217*turn-gait.chestYaw*.59+glance10+.036*rest8*Math.sin(gait.clock*.94),-gait.chestRoll*.68);
+    if (walking.armed) walkerNeck.rotation.set(player.pitch * .36, 0, 0);
     walkerSpine.updateWorldMatrix(true,false);
     gait.trace=[];
     for(let j=0;j<2;j++){
@@ -261,26 +278,40 @@ export function createWalking({
     clearPhotoSpotCamera();walking.walkPov=walking.walkPov==='first'?'third':'first';walking.walkEffective='first';
     setWalkCamera(0,true);stepWalkRig(0,0,0);
     showActionToast(walking.walkPov==='first'?'步行 · 第一人称':
-      walking.walkEffective==='third'?'步行 · 按住鼠标右键拖动环视':'步行 · 第三人称已选，狭窄处先用第一人称',2000);
+      walking.walkEffective==='third'?(walking.armed?'持枪 · 第三人称':'步行 · 按住鼠标右键拖动环视'):'步行 · 第三人称已选，狭窄处先用第一人称',2000);
   }
 
   function advance(dt, fwd, turn, brake, brisk) {
-    walkTurnAxis+=(gaitClamp(turn,-1,1)-walkTurnAxis)*(1-Math.exp(-15.5*dt));
-    const strideTurn=walkTurnAxis*(1.80+.24*Math.min(1,Math.abs(walking.walkDrive)));
-    player.yaw += strideTurn * dt;
-    const oldX=player.x,oldY=player.y;
-    const input=gaitClamp(fwd,-1,1);
+    const oldX=player.x,oldY=player.y,oldYaw=player.yaw;
+    const norm = walking.armed ? Math.max(1, Math.hypot(fwd, turn)) : 1;
+    const input=gaitClamp(fwd/norm,-1,1);
+    if (walking.armed) {
+      walkTurnAxis = 0;
+      const strafe = turn / norm * (walking.zoom ? 1.74 : brisk ? 3.65 : 2.32);
+      walking.strafe += gaitClamp(strafe - walking.strafe, -13*dt, 13*dt);
+      const yaw = walking.walkCameraYaw;
+      const lag = gaitAngle(yaw - player.yaw) * Math.exp(-(walking.zoom ? 22 : 13) * dt);
+      player.yaw = yaw - gaitClamp(lag, -.62, .62);
+    } else {
+      walking.strafe = 0;
+      walkTurnAxis+=(gaitClamp(turn,-1,1)-walkTurnAxis)*(1-Math.exp(-15.5*dt));
+      player.yaw += walkTurnAxis*(1.80+.24*Math.min(1,Math.abs(walking.walkDrive))) * dt;
+    }
+    const strideTurn = dt ? gaitAngle(player.yaw - oldYaw) / dt : 0;
     const onPier=player.x>525&&player.x<548.5&&Math.abs(player.y+56)<2.35;
     const inside=drivingRestrictedHall(player.x,player.y,player.z);
     const base=onPier?2.02:inside?2.14:2.42;
-    const target=input*(input<0?1.4:brisk?4.28:base)*(1-.25*Math.abs(walkTurnAxis));
+    const target=input*(input<0?1.4:walking.zoom?1.86:brisk?4.28:base)*(1-.25*Math.abs(walkTurnAxis));
     const force=Math.abs(target)>Math.abs(walking.walkDrive)&&target*walking.walkDrive>=0?7.15:8.8;
     walking.walkDrive+=gaitClamp(target-walking.walkDrive,-force*dt,force*dt);
-    const nx=player.x-Math.sin(player.yaw)*walking.walkDrive*dt;
-    const ny=player.y+Math.cos(player.yaw)*walking.walkDrive*dt;
-    const groundZ = getGroundHeight(nx, ny);
-    if(!isWalkBlocked(nx,ny,Math.max(player.z,groundZ)+.10)){player.x=nx;player.y=ny;}
-    else walking.walkDrive=0;
+    const yaw=walking.armed ? walking.walkCameraYaw : player.yaw;
+    const nx=player.x-(Math.sin(yaw)*walking.walkDrive+Math.cos(yaw)*walking.strafe)*dt;
+    const ny=player.y+(Math.cos(yaw)*walking.walkDrive-Math.sin(yaw)*walking.strafe)*dt;
+    const free = (x,y) => !isWalkBlocked(x,y,Math.max(player.z,getGroundHeight(x,y))+.10);
+    if(free(nx,ny)){player.x=nx;player.y=ny;}
+    else if(walking.armed && nx!==oldX && free(nx,oldY)) player.x=nx;
+    else if(walking.armed && ny!==oldY && free(oldX,ny)) player.y=ny;
+    else walking.walkDrive=walking.strafe=0;
     const curGround = getGroundHeight(player.x, player.y);
     if (brake && !gait.jumpHeld && player.z <= curGround + 0.02) player.vz = 5.4;
     gait.jumpHeld=!!brake;

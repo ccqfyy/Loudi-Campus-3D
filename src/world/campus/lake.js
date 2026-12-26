@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { addSlopedRampPrism } from './ramp.js';
 
 export function buildLake({
-  MOD, worldGrp, bldGrp, M, addBox,
+  structures, MOD, worldGrp, bldGrp, M, addBox,
   addCyl, surveyBlock, pointInPoly2D, distToPolyEdge,
 }) {
   // SE Xuehai Lake + Animated Water + Sloped Grass Embankment + Riprap Shore + Balustrades + Octagonal Pavilion
@@ -118,6 +118,7 @@ export function buildLake({
     for (let px = 544.5; px <= 553; px += 2.6) addBox(bldGrp, px, -56 + dy, 0.48, 0.20, 0.20, 0.92, M.white, 0, true);
   });
   addCyl(bldGrp, 558, -56, 0.0, 0.55, 6.2, 6.2, 8, M.plazaGranite, true);
+  const endPavilion = structures.begin('hero_pavilion');
   for (let k = 0; k < 8; k++) {
     const a = k * Math.PI / 4;
     addCyl(bldGrp, 558 + 3.6 * Math.cos(a), -56 + 3.6 * Math.sin(a), 0.55, 4.1, 0.18, 0.18, 10, M.terracotta);
@@ -175,6 +176,7 @@ export function buildLake({
   addFlaredPagodaRoof(5.45, 3.8, 2.8, 0.25, 2.05);
   addCyl(bldGrp, 558, -56, 7.4, 8.5, 0.12, 0.12, 10, M.gold);
 
+  endPavilion();
   applySurvey();
   return { lakePts, bank6, lotusGrp };
 }

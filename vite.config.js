@@ -11,7 +11,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/node_modules/three/')) return 'three';
-          if (id.includes('/src/world/')) return 'campus';
+          // Geometry merging and spatial indexing are also used by weapons.
+          // Keep both with the campus data to avoid a cyclic chunk dependency.
+          if (id.includes('/src/world/') || id.endsWith('/src/rendering/merge.js') ||
+              id.endsWith('/src/systems/spatial.js')) return 'campus';
+          if (id.endsWith('/src/gameplay/weapons.js')) return 'weapons';
         },
       },
     },

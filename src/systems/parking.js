@@ -73,7 +73,8 @@ export function createParking(world, runtime) {
     let depth = driving ? 0 : trafficDepth(x, y, r, z);
     for (const b of near.boxes) {
       if (z >= b.maxZ || (driving && b.loose12)) continue;
-      depth = Math.max(depth, parkBoxDepth(x, y, r, b.cx, b.cy, b.hw, b.hd, b.cos, b.sin));
+      const d = parkBoxDepth(x, y, r, b.cx, b.cy, b.hw, b.hd, b.cos, b.sin);
+      if (d > depth && !b.isOpen?.(x, y, z, 1.42, r)) depth = d;
     }
     if (!driving) {
       for (const t of near.trees) {

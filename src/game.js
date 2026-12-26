@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+import { createWeapons } from './gameplay/weapons.js';
+import { createStructures } from './world/structures.js';
 import { installKeyboard } from './core/input.js';
 import { installPointerControls } from './core/pointer.js';
 import { createSession, relocatePlayer, stopHorizontal } from './core/state.js';
@@ -445,12 +447,16 @@ export async function startGame(models, stage) {
   const colliders = [];
   const { addBox, addContactAO, addCyl, makeSignPlane, worldGrp, ridge8 } = createTerrain({ DATA, streets61, scene, M, colliders });
 
-  const { getGroundHeight, findSpeedBumpHit } = createElevation(streets61, (x, y) => bank6.height(x, y));
+  const { getGroundHeight: terrain, findSpeedBumpHit } = createElevation(streets61, (x, y) => bank6.height(x, y));
+  function getGroundHeight(x,y) {
+    return runtime.weapons ? runtime.weapons.height(x,y) : terrain(x,y);
+  }
   const crash12 = createCrashes({ streets61, scene, getGroundHeight, mergeSolidVertexColored }, runtime);
 
   const bldGrp = new THREE.Group();
   scene.add(bldGrp);
   const minimapBuildings=[], surveyMatrices={};
+  const structures = runtime.structures = createStructures(bldGrp, colliders, batcher, minimapBuildings);
   // Horizontal registration only. Keep vertical elevations and local facade detail.
   const DORM_BLDG_RECORDS=[];
   function surveyBlock(x,y,X,Y,k=1,h=k,theta=0,tag=''){
@@ -489,7 +495,7 @@ export async function startGame(models, stage) {
     microPropCount,
   } = buildCampus({
     DATA, streets61, MOD, scene, M, batcher, colliders, addBox, addContactAO, addCyl, makeSignPlane,
-    worldGrp, ridge8, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS, surveyBlock,
+    structures, worldGrp, ridge8, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS, surveyBlock,
     pointInPoly2D, distToPolyEdge, mergeSolidVertexColored,
   });
   const buildingsAt = indexBuildings(colliders);
@@ -519,7 +525,7 @@ export async function startGame(models, stage) {
 
   // Hybrid GLB + Baked-AO Hero Landmarks (South Gate, Rotunda, Gymnasium, Xuehai Pavilion)
   await stage('models', '正在布置地标和行人…');
-  mountAll(bldGrp, surveyMatrices, models);
+  mountAll(bldGrp, surveyMatrices, models, structures);
 
   // === Direction 2: Dusk/Night Warm Glow Sprites + Strolling Campus NPCs + Xuehai Koi ===
 
@@ -634,7 +640,7 @@ export async function startGame(models, stage) {
     vegGrp, TREE_EXCLUSION_BOXES, ginkgoCanopies, cherryCanopies, camTreeObstacles,
     camRailObstacles, PARTICLE_COUNT, pGeo, pVel, pMat, particleSys,
   } = buildVegetation({
-    DATA, streets61, MOD, scene, M, batcher, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS,
+    structures, DATA, streets61, MOD, scene, M, batcher, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS,
     lakePts, bank6, adminZ0, adminH, f1H, pointInPoly2D, distToPolyEdge,
   });
 
@@ -910,8 +916,10 @@ export async function startGame(models, stage) {
 
   const courier8 = loadCourier8(models.courier);
   models = null;
-  const drivingRestrictedHall=(x,y,z)=>(Math.abs(x-362)<11&&y>38&&y<83&&z<5)||
-                                        (Math.abs(x-332)<37&&Math.abs(y-205)<28&&z<12);
+  const standing = id => !structures.buildings.get(id).destroyed;
+  const libraryHall = (x,y,z) => Math.abs(x-362)<11 && y>38 && y<83 && z<5 && standing('library');
+  const gymHall = (x,y,z) => Math.abs(x-332)<37 && Math.abs(y-205)<28 && z<12 && standing('hero_gymnasium');
+  const drivingRestrictedHall = (x,y,z) => libraryHall(x,y,z) || gymHall(x,y,z);
   const { resolveSafeChaseCamDist, walkMaxArm } = createCameraCollision({
     buildingsAt, treesAt, camRailObstacles, player, getGroundHeight,
   });
@@ -963,7 +971,7 @@ export async function startGame(models, stage) {
     const direct=document.getElementById("walk-pov-direct"),mobile=document.getElementById("t-pov");
     direct.hidden=!onFoot;
     const directLabel=label+' [V]';if(direct.textContent!==directLabel)direct.textContent=directLabel;
-    const ml=onFoot?(walking.walkPov==="first"?"步行·一人称":walking.walkEffective==="third"?"步行·三人称":"步行·收近"):"视角";
+    const ml = walking.armed ? (walking.walkEffective === 'first' ? '第一人称' : '第三人称') : onFoot?(walking.walkPov==="first"?"步行·一人称":walking.walkEffective==="third"?"步行·三人称":"步行·收近"):"视角";
     if(mobile.textContent!==ml)mobile.textContent=ml;
     const modeButton=document.querySelector('[data-mode="4"]'),modeLabel=car?'驾车':'骑行';if(modeButton.textContent!==modeLabel)modeButton.textContent=modeLabel;
   }
@@ -986,6 +994,7 @@ export async function startGame(models, stage) {
     snapCameraBehindPlayer();
   }
   function setMode(m) {
+    if (m !== 2) runtime.weapons?.holster();
     if (typeof clearPhotoSpotCamera === 'function') clearPhotoSpotCamera();
     const insideHall=drivingRestrictedHall(player.x,player.y,player.z);
     if (m === 4 && insideHall) {
@@ -1045,7 +1054,13 @@ export async function startGame(models, stage) {
   const mmStaticCanvas = document.createElement("canvas");
   mmStaticCanvas.width = mmCanvas.width;
   mmStaticCanvas.height = mmCanvas.height;
-  paintMinimap({ DATA, minimapBuildings, lakePts, mmStaticCanvas });
+  let mapRevision = -1;
+  function refreshFootprints() {
+    if (mapRevision === structures.revision) return;
+    mapRevision = structures.revision;
+    paintMinimap({ DATA, minimapBuildings, lakePts, mmStaticCanvas, structures });
+  }
+  refreshFootprints();
 
   const chipsWrap = document.getElementById("lm-chips");
   DATA.landmarks.forEach(lm => {
@@ -1059,6 +1074,7 @@ export async function startGame(models, stage) {
   function snapCameraBehindPlayer() {
     resetSportPresentation();
     if (runtime.camMode === 2) {
+      walking.walkCameraYaw = player.yaw;
       setWalkCamera(0,true);stepWalkRig(0,0,0);
     } else if (runtime.camMode === 4 && runtime.ridingPov === "fpv" && runtime.isMounted) {
       if (camera.fov !== 66) { camera.fov = 66; camera.updateProjectionMatrix(); }
@@ -1224,8 +1240,8 @@ export async function startGame(models, stage) {
   });
 
   function updateInteriorHUD() {
-    const inLibrary = Math.abs(player.x - 362) < 11 && player.y > 38 && player.y < 83 && player.z < 5;
-    const inGym = Math.abs(player.x - 332) < 37 && Math.abs(player.y - 205) < 28 && player.z < 12;
+    const inLibrary = libraryHall(player.x, player.y, player.z);
+    const inGym = gymHall(player.x, player.y, player.z);
     const venue = inLibrary ? 'library' : inGym ? 'gym' : null;
     if (venue === currentIndoorVenue) return { inLibrary, inGym };
     const intPill = document.getElementById("interior-pill");
@@ -1261,8 +1277,7 @@ export async function startGame(models, stage) {
       runtime.camMode = 4;
     }
     relocatePlayer(player, lm.x, lm.y, getGroundHeight(lm.x, lm.y), lm.yaw);
-    const insideTarget = (Math.abs(lm.x - 362) < 11 && lm.y > 38 && lm.y < 83) ||
-                         (Math.abs(lm.x - 332) < 37 && Math.abs(lm.y - 205) < 28);
+    const insideTarget = drivingRestrictedHall(lm.x, lm.y, 0);
     if(insideTarget){setMode(2)}else if(runtime.camMode===4){setMode(4)}
     if (!insideTarget && runtime.camMode === 2 && !runtime.isMounted && lm.id !== "map") {
       runtime.isMounted = true;
@@ -1277,7 +1292,7 @@ export async function startGame(models, stage) {
     updateSunShadowFollow();
     snapCameraBehindPlayer();
     const { inLibrary, inGym } = updateInteriorHUD();
-    bballGrp.visible = inGym || Math.hypot(player.x - 332, player.y - 205) < 85;
+    bballGrp.visible = standing('hero_gymnasium') && (inGym || Math.hypot(player.x - 332, player.y - 205) < 85);
     if (inLibrary) document.getElementById("loc-title").textContent = "新图书馆 · 一层阅览大厅";
     else if (inGym) document.getElementById("loc-title").textContent = "体育馆 · 室内篮球场";
     else document.getElementById("loc-title").textContent = lm.name;
@@ -1295,6 +1310,7 @@ export async function startGame(models, stage) {
   });
 
   function drawMinimap() {
+    refreshFootprints();
     const w = mmCanvas.width, h = mmCanvas.height;
     const sx = x => (x + 580) / 1320 * w;
     const sy = y => (340 - y) / 590 * h;
@@ -1364,12 +1380,12 @@ export async function startGame(models, stage) {
 
   const pointer = installPointerControls({
     renderer, player, walking, keys, $id, pressStart, inPause, showActionToast, playBell, setMode,
-    changeCurrentPov, toggleMountOrSwap, resetToMainRoad,
+    changeCurrentPov, toggleMountOrSwap, resetToMainRoad, pauseRide,
     handleCanvasBuildingClick: event => guide.handleCanvasBuildingClick(event),
     clearPhotoSpotCamera: () => clearPhotoSpotCamera(),
   }, runtime);
   const { view: cameraInput } = pointer;
-  function release() { pointer.release(); }
+  function release() { pointer.release(); runtime.weapons?.release(); }
 
   let parkAssist=false,parkLast=-Infinity,parkNear=null,parkReading=[];
   const parkCells=[...document.querySelectorAll('[data-park]')];
@@ -1462,6 +1478,7 @@ export async function startGame(models, stage) {
     release();stopSport();
     pedestrian.resetDriverPose();
     if(cancelled){
+      runtime.weapons.holster();
       if(s.pv)swapToParkedVehicle(s.pv);
       Object.assign(player,s.prev);snapCameraBehindPlayer();parkUi(performance.now());return;
     }
@@ -1626,14 +1643,14 @@ export async function startGame(models, stage) {
   });
 
   function hitsCollider(nx, ny, nz, driving=false) {
-    if (nz > 2.2) return false;
     const r = 0.52;
     for (const c of buildingsAt(nx, ny, 1)) {
-      if (nz >= c.maxZ||driving&&c.loose12) continue;
+      if (nz >= c.maxZ || (nz > 2.2 && !c.isOpen) || (driving && c.loose12)) continue;
       const dx = nx - c.cx, dy = ny - c.cy;
       const lx = dx * c.cos + dy * c.sin;
       const ly = -dx * c.sin + dy * c.cos;
-      if (Math.abs(lx) < c.hw + r && Math.abs(ly) < c.hd + r) return true;
+      if (Math.abs(lx) < c.hw + r && Math.abs(ly) < c.hd + r &&
+          !c.isOpen?.(nx, ny, nz, driving ? 1.35 : 1.54, r)) return true;
     }
     // Xuehai Lake shoreline boundary (allow pier & octagonal pavilion deck!)
     if (nx > 528 && nx < 624 && ny > -78 && ny < -7) {
@@ -1716,6 +1733,14 @@ export async function startGame(models, stage) {
 
   await stage('batch', '正在整理场景…');
   const { perfBatchStats, batchedStaticGrp } = batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp, indexed: renderer.capabilities.isWebGL2 });
+
+  structures.bind(batchedStaticGrp);
+  const arsenal = runtime.weapons = createWeapons({
+    scene, camera, walking, walkerArms, terrain, motionPreference, toggleMountOrSwap, setWalkCamera,
+    closePanels, clearBuildingHighlight, showActionToast, sound: (kind, gain) => ambientSound?.weapon(kind, gain),
+    pressStart, inPause, pointer, $id,
+  }, runtime);
+  window.__weaponState = arsenal.stats;
 
   window.__cinematicStats = () => ({
     hour: runtime.currentHour,
@@ -1829,7 +1854,7 @@ export async function startGame(models, stage) {
     }
     if(runtime.groundObservation){renderGroundLook();lastT=now;validPreviousFrame=false;return;}
     const gap=validPreviousFrame?Math.max(0,now-lastT):0;
-    const dt=Math.min(.10,gap/1000);
+    const dt = Math.min(.10, gap/1000) * (arsenal.wheel.open ? .2 : 1);
     lastT=now;validPreviousFrame=true;
     if(gap>=250&&lastRenderedFrame){
       longFrames++;
@@ -1997,12 +2022,17 @@ export async function startGame(models, stage) {
       posAttr.needsUpdate = true;
     }
 
+    arsenal.update(dt);
     const { inLibrary, inGym } = updateInteriorHUD();
+    if (!standing('hero_gymnasium')) {
+      bballGrp.visible = false;
+      shootState.active = false;
+    } else if (inGym) bballGrp.visible = true;
     // The same rig serves pedestrians, animated entry/exit and the seated driver.
     const riderInCabin=runtime.camMode===4&&runtime.isMounted&&activeVehicle.userData.type==='sport'&&runtime.ridingPov!=='fpv';
     if(runtime.spotCamLock||runtime.spotCamTransition||runtime.cinemaActive||loop727.onboard||(!doorTransit&&runtime.camMode!==2&&!riderInCabin))walkRig.visible=false;
 
-    const velocity = runtime.camMode === 2 ? Math.abs(walking.walkDrive) :
+    const velocity = runtime.camMode === 2 ? Math.hypot(walking.walkDrive, walking.strafe) :
       runtime.camMode === 3 ? Math.abs(fwd) * 28 : Math.hypot(player.vx, player.vy);
     const venue = inLibrary ? '新图书馆 · 一层阅览大厅' : inGym ? '体育馆 · 室内篮球场' : '';
     updateRideStatus(now, velocity, vehiclePhysics.isDrifting, vehiclePhysics.sportBoosting, runtime.activePhotoSpot?.name || venue, currentQuality === 'low');
@@ -2012,7 +2042,9 @@ export async function startGame(models, stage) {
     if (!runtime.isMounted && Math.hypot(player.x - activeVehicle.position.x, player.y + activeVehicle.position.z) < (nearSport?2.35:4.5)) {
       toast.textContent = nearSport?"靠近车门后按 F 上车":"按 F 骑上车辆";
       toast.classList.add("show");
-    } else if (runtime.isMounted && (Math.hypot(player.x - 362, player.y - 28) < 15 || Math.hypot(player.x - 289, player.y - 205) < 14 || Math.hypot(player.x - 330, player.y - 169) < 14)) {
+    } else if (runtime.isMounted && (
+      (standing('library') && Math.hypot(player.x - 362, player.y - 28) < 15) ||
+      (standing('hero_gymnasium') && (Math.hypot(player.x - 289, player.y - 205) < 14 || Math.hypot(player.x - 330, player.y - 169) < 14)))) {
       toast.textContent = "按 F 下车，可直接步行进入场馆内部";
       toast.classList.add("show");
     } else {
@@ -2027,6 +2059,7 @@ export async function startGame(models, stage) {
     rainLines.visible=runtime.currentWeather==='rain'&&!(runtime.job?.r.rain&&currentIndoorVenue==='library');
     updateWeatherEffects(now * 0.001);
     updateLivingCampus(now * 0.001,dt);
+    arsenal.drawSight();
     updateFireworks();
     if(!loop727.onboard&&(runtime.camMode===2||runtime.camMode===4))checkProximityStamps();
     if(ambientOn)updateAudio(dt);
@@ -2044,7 +2077,7 @@ export async function startGame(models, stage) {
     updateVehicleLights();
     if(activeVehicle.userData.type==='sport')activeVehicle.userData.sampleLight8(nowSec);
     const interior8=activeVehicle.userData.type==='sport'&&runtime.camMode===4&&runtime.isMounted&&runtime.ridingPov==='fpv'&&!doorTransit&&!runtime.activePhotoSpot&&!runtime.cinemaActive&&!loop727.onboard;
-    const clip8=interior8?.044:.22;
+    const clip8 = (interior8 || walking.armed) ? .044 : .22;
     if(camera.near!==clip8){camera.near=clip8;camera.updateProjectionMatrix()}
     const submitStart=performance.now();
     postFx.render(scene, camera);
@@ -2336,6 +2369,7 @@ export async function startGame(models, stage) {
     modal.hidden=true;lastT=performance.now();frameBudget.reset();
     if(runtime.job?.start&&runtime.job.paused){runtime.job.start+=performance.now()-runtime.job.paused;runtime.job.paused=0}
     release();
+    if (walking.armed) pointer.lockAim();
   }
   function pauseRide(){
     if(pressStart()||runtime.cinemaActive||inPause())return;
@@ -2343,15 +2377,21 @@ export async function startGame(models, stage) {
     if(runtime.job?.r.bag){bagReview();return;}
     if(runtime.job?.start)runtime.job.paused=performance.now();
     const txt=runtime.job?.r.rain?'沿指引送回信，不计时。到达后点操作按钮或按 E。迷路时可回到本段起点；改乘可从图书馆重选。':runtime.job?.r.spring?'这是不限时的春日投递。沿金线前进；到达后点提示按钮或按 E。错过路口可用「回上一步」返回上一个已经完成的点。':runtime.job?'经过金色路标即可投递。'+(isMobileDevice?'推住摇杆向前':'按住 W')+' 时，辅助转向会沿路线行驶。手动转向可随时接管。\n回到上一站会加时 3 秒。\n完成后会在本机保存骑行影子，再次用同一车型出发可挑战纪录。':
-      isMobileDevice?'左侧摇杆控制方向，拖动画面转动视角。点「地图」找楼栋或传送，点「设置」更换季节与天气。开跑车时可在设置里换车漆、切换远近光或开启双闪，点「泊车」可慢速微调。\n\n步行上跑道可记录圈速，在学海湖栈桥可抛竿。':
-      '<b>W / S</b> 前进与后退　 <b>A / D</b> 转向\n<b>空格</b> 刹车或跳跃　 <b>V</b> 切换视角\n<b>W＋Shift</b> 自由漫游中的跑车加速，最高 100 km/h\n<b>F</b> 上下车（跑车先停稳）　 <b>G</b> 召唤车辆　 <b>B</b> 车铃\n<b>X</b> 泊车　<b>L</b> 车灯　<b>Z</b> 双闪　<b>鼠标右键</b> 第三人称环视\n<b>步行</b> Shift 奔跑　跑道自动计圈　学海湖栈桥按 E 钓鱼\n<b>1–4</b> 鸟瞰、步行、飞行、使用车辆\n<b>飞行</b> 空格上升，Shift 下降\n<b>M</b> 地图　 <b>H</b> 隐藏界面　 <b>P</b> 航拍\n<b>R</b> 回南门　 <b>退格</b> 回主路';
+      isMobileDevice?'左侧摇杆控制方向，拖动画面转动视角。点「地图」找楼栋或传送，点「设置」更换季节与天气。点准星按钮装备或收起，拖动画面自由转向，点「瞄准」放大，点武器名称换枪，点弹量装填。RPG 可以多次击穿同一栋楼的不同位置。开跑车时可在设置里换车漆、切换远近光或开启双闪，点「泊车」可慢速微调。\n\n步行上跑道可记录圈速，在学海湖栈桥可抛竿。':
+      '<b>W / S</b> 前进与后退　 <b>A / D</b> 转向\n<b>空格</b> 刹车或跳跃　 <b>V</b> 切换视角\n<b>W＋Shift</b> 自由漫游中的跑车加速，最高 100 km/h\n<b>F</b> 上下车（跑车先停稳）　 <b>G</b> 召唤车辆　 <b>B</b> 车铃\n<b>X</b> 泊车　<b>L</b> 车灯　<b>Z</b> 双闪　<b>鼠标右键</b> 第三人称环视\n<b>步行</b> Shift 奔跑　跑道自动计圈　学海湖栈桥按 E 钓鱼\n<b>1–4</b> 鸟瞰、步行、飞行、使用车辆\n<b>飞行</b> 空格上升，Shift 下降\n<b>M</b> 地图　 <b>H</b> 隐藏界面　 <b>P</b> 航拍\n<b>Q</b> 武器／收起　<b>5 / 6 / 7</b> 手枪、步枪、RPG\n<b>按住 Tab</b> 打开轮盘，鼠标或方向键选择，松开确认\n<b>持枪</b> 移动鼠标转向，A / D 横移，V 切换人称\n<b>按住右键</b> 放大瞄准　<b>左键</b> 射击　<b>滚轮 / C</b> 换枪\n<b>R</b> 持枪时装填，平时回南门　<b>退格</b> 回主路\nRPG 可在同一栋楼打出多个缺口。枪声会惊动行人。';
     const buttons=[['继续旅程',resume]];
+    if(arsenal.damaged) buttons.push(['复原场景并回南门', () => {
+      arsenal.reset();
+      resume();
+      teleportTo(DATA.landmarks[0]);
+    }]);
     if(runtime.job)buttons.push(['重新投递',startJourney]);
     buttons.push([runtime.job?'放弃投递，返回首页':'返回首页',home]);
     paper('月塘来信',runtime.job?'投递已暂停':'旅途小憩',txt,buttons);
   }
   $id('hold-btn').onclick=pauseRide;
   function home(){
+    arsenal.reset();
     loop727.leave();
     resume();endJob();restoreRainScene();closePanels();clearPhotoSpotCamera();$id("action-toast").classList.remove("show");clearBuildingHighlight();clearNavRoute();runtime.flyToState=null;
     coverEl.style.display='';coverEl.classList.remove('entering','hidden');
@@ -2362,6 +2402,7 @@ export async function startGame(models, stage) {
   }
   let firstCampusFrame=true;
   function startJourney(){
+    arsenal.reset();
     loop727.leave();
     $id("action-toast").classList.remove("show");
     resume();closePanels();endJob();restoreRainScene();clearNavRoute();clearBuildingHighlight();clearPhotoSpotCamera();
@@ -2394,7 +2435,7 @@ export async function startGame(models, stage) {
     if(runtime.job)rideProgress(now);
     const libraryDist=Math.hypot(player.x-358,player.y-28),gymDist=Math.min(Math.hypot(player.x-286,player.y-205),Math.hypot(player.x-330,player.y-169));
     const visit=$id('visit'), lib=libraryDist<gymDist;
-    visit.hidden=!!runtime.job||!!currentIndoorVenue||runtime.cinemaActive||!!runtime.spotCamLock||!!runtime.spotCamTransition||runtime.camMode===1||runtime.camMode===3||Math.min(libraryDist,gymDist)>18;
+    visit.hidden=!standing(lib?'library':'hero_gymnasium')||walking.armed||!!runtime.job||!!currentIndoorVenue||runtime.cinemaActive||!!runtime.spotCamLock||!!runtime.spotCamTransition||runtime.camMode===1||runtime.camMode===3||Math.min(libraryDist,gymDist)>18;
     if(!visit.hidden){
       visit.dataset.venue=lib?'lib':'gym';visit.textContent=lib?'进入图书馆 · 读信':'进入体育馆 · 投篮';
       $id('prompt-toast').classList.remove('show');

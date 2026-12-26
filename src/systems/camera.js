@@ -42,7 +42,11 @@ export function createCameraCollision({ buildingsAt, treesAt, camRailObstacles, 
       }
       if (tMin > 0.12 && tMin < minT) {
         const hitZ = oz + dz * tMin;
-        if (hitZ <= c.maxZ + 0.35) minT = tMin;
+        if (c.isOpen) {
+          for (let t=tMin; t<=tMax; t+=.18) {
+            if (!c.isOpen(ox+dx*t,oy+dy*t,oz+dz*t-.16,.32,pad)) { minT=t; break; }
+          }
+        } else if (hitZ <= c.maxZ + 0.35) minT = tMin;
       }
     }
 
@@ -82,9 +86,10 @@ export function createCameraCollision({ buildingsAt, treesAt, camRailObstacles, 
   }
 
   const walkNearWalls=[],walkNearTrees=[];
-  function walkMaxArm(yaw,desired,px=player.x,py=player.y,pz=player.z){
+  function walkMaxArm(yaw,desired,px=player.x,py=player.y,pz=player.z,shoulder=0,pitch=0){
     const cx=Math.sin(yaw),cy=-Math.cos(yaw);
-    const rise=.33,extra=.16;
+    const rise = shoulder ? -Math.sin(pitch) : .33;
+    const depth = shoulder ? Math.cos(pitch) : 1, extra = .16;
     walkNearWalls.length=0;walkNearTrees.length=0;
     for(const c of buildingsAt(px, py, desired + 1)){
       if(c.maxZ<pz+1.04)continue;
@@ -94,12 +99,16 @@ export function createCameraCollision({ buildingsAt, treesAt, camRailObstacles, 
       if(Math.abs(tr.x-px)<desired+1.5&&Math.abs(tr.y-py)<desired+1.5)walkNearTrees.push(tr);
     }
     function constrained(d){
-      const x=px+cx*d,y=py+cy*d,z=pz+1.22+rise*d;
+      // Sample the actual arm, including the offset of the aiming camera.
+      const across = shoulder * Math.min(1, d / .8);
+      const x = px + cx*d*depth - cy*across, y = py + cy*d*depth + cx*across;
+      const z = pz + (shoulder ? Math.max(.5, 1.81 + rise*d) : 1.22 + rise*d);
       if(z<getGroundHeight(x,y)+.20)return true;
       for(const c of walkNearWalls){
         if(z>c.maxZ+.14)continue;
         const dx=x-c.cx,dy=y-c.cy;
-        if(Math.abs(dx*c.cos+dy*c.sin)<c.hw+extra&&Math.abs(-dx*c.sin+dy*c.cos)<c.hd+extra)return true;
+        if(Math.abs(dx*c.cos+dy*c.sin)<c.hw+extra&&Math.abs(-dx*c.sin+dy*c.cos)<c.hd+extra&&
+            !c.isOpen?.(x,y,z-.14,.28,extra))return true;
       }
       for(const tr of walkNearTrees){
         if(z<tr.maxZ&&Math.hypot(x-tr.x,y-tr.y)<tr.r+extra)return true;

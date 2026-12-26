@@ -1,3 +1,4 @@
+import { trackSpan } from '../world/structures.js';
 import * as THREE from 'three';
 
 export function mergeSolidVertexColored(meshes, indexed = false) {
@@ -42,7 +43,7 @@ function mergeTriangles(meshes, { solid, indexed, vehicle = false, inverseParent
   const relative = new THREE.Matrix4();
   const flip = [0, 1, -1]; // Swap corners B and C, including their UVs and colors.
   let offset = 0, cursor = 0;
-  for (const { geometry, matrixWorld, material } of meshes) {
+  for (const { geometry, matrixWorld, material, structure } of meshes) {
     if (!geometry?.attributes?.position) continue;
     const { position, normal, uv, color } = geometry.attributes;
     const matrix = inverseParent ? relative.multiplyMatrices(inverseParent, matrixWorld) : matrixWorld;
@@ -52,6 +53,7 @@ function mergeTriangles(meshes, { solid, indexed, vehicle = false, inverseParent
     const size = indices?.length ?? position.count;
     const share = outputIndex && !flat && position.count < size;
     const length = share ? position.count : size;
+    trackSpan(merged, structure, offset, length, outputIndex ? cursor : offset, size);
     if (outputIndex) {
       for (let i = 0; i < size; i++) outputIndex[cursor++] = offset + (share ? indices[i] : i);
     }

@@ -166,17 +166,20 @@ export function buildTrainingBuilding({
 }
 
 export function buildManufacturingCenter({
-  worldGrp, bldGrp, M, addBox,
+  structures, worldGrp, bldGrp, M, addBox,
   addCyl, minimapBuildings, surveyBlock,
 }) {
   const applySurvey = surveyBlock(-68,147.5,-85,151,1.10,1.24);
   // 现代制造(3栋/2栋) & 机电工程学院实训群（对照高德高清卫星图逐栋精细还原）
+  const endNorth = structures.begin();
   // 3栋（最北深蓝屋面实训厂房，Y=174..194）
   addBox(bldGrp, -68, 184, 0, 58, 19.2, 8.8, M.white, 0, true, true);
   addBox(bldGrp, -68, 184, 8.8, 59.4, 20.4, 1.15, M.blueRoof);
   addBox(bldGrp, -68, 184, 9.95, 56.0, 2.2, 0.35, M.silver, 0, false); // 屋脊采光带
   minimapBuildings.push({ cx: -68, cy: 184, sx: 58, sy: 20, rotZ: 0, kind: "modern" });
 
+  endNorth();
+  const endMiddle = structures.begin();
   // 2栋（中部深蓝多跨厂房 + 南侧及东缘砖红边带，Y=145..172）
   addBox(bldGrp, -68, 158.5, 0, 58, 26.5, 9.2, M.white, 0, true, true);
   addBox(bldGrp, -70.5, 162.5, 9.2, 54.0, 18.6, 1.15, M.blueRoof);      // 主体深蓝厂房屋面
@@ -184,6 +187,8 @@ export function buildManufacturingCenter({
   addBox(bldGrp, -68, 148.5, 9.2, 59.4, 7.6, 1.15, M.terracotta);      // 南侧砖红条带
   minimapBuildings.push({ cx: -68, cy: 158.5, sx: 58, sy: 27, rotZ: 0, kind: "modern" });
 
+  endMiddle();
+  const endHall = structures.begin();
   // 机电工程学院浅蓝弧形钢架拱顶主厅（Y=131..144）
   addBox(bldGrp, -68, 137.5, 0, 58, 12.2, 8.2, M.white, 0, true, true);
   const mechArch = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.4, 59.2, 16, 1, false, 0, Math.PI), M.glassBlue);
@@ -204,6 +209,8 @@ export function buildManufacturingCenter({
   mechWestArch.position.set(-90.5, 7.4, -121);
   mechWestArch.castShadow = true; mechWestArch.receiveShadow = true;
   bldGrp.add(mechWestArch);
+  endHall();
+  const endWing = structures.begin();
   // 机电工程系 · 现代制造技术实训中心南门楼实景还原（对照实拍图：浅天蓝双塔门楼、镂空通廊、金色竖排大字、顶廊三柱与中轴水泥入园步道）
   (function buildMechGateWing() {
     const skyBlueWall = new THREE.MeshStandardMaterial({ color: 0x7bcbe6, roughness: 0.72, metalness: 0.04 });
@@ -306,6 +313,7 @@ export function buildManufacturingCenter({
   })();
 
   applySurvey();
+  endWing();
   // Start on the actual north edge of Sakura Road, after the gate transform.
   addBox(worldGrp,-85,99.85,.013,6.38,56.3,.073,M.plazaGranite,0,false);
   for(const k of [-1,1]){

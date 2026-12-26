@@ -1,7 +1,8 @@
+import { trackInstances } from './structures.js';
 import * as THREE from 'three';
 
 export function buildVegetation({
-    DATA, streets61, MOD, scene, M, batcher, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS,
+    structures, DATA, streets61, MOD, scene, M, batcher, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS,
     lakePts, bank6, adminZ0, adminH, f1H, pointInPoly2D, distToPolyEdge,
   }) {
   // Finalize all instanced architectural windows/mullions/balconies/books/seats!
@@ -65,6 +66,7 @@ export function buildVegetation({
     });
     im.instanceMatrix.needsUpdate = true;
     im.userData.buildingKit6=true;bldGrp.add(im);
+    trackInstances(im, list.map(item => item.seat));
     facadeMicroStats.acCount = list.length;
     return im;
   })();
@@ -84,8 +86,8 @@ export function buildVegetation({
     ]);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.28 });
     const list = [];
-    for(const x of [220,290])list.push({x,y:-24,z:adminZ0+adminH,yaw:0,sc:.95});
-    for(const x of [12,48])list.push({x,y:58.16,z:f1H,yaw:Math.PI,sc:.88});
+    for(const x of [220,290])list.push({structure: structures.buildings.get("main"),x,y:-24,z:adminZ0+adminH,yaw:0,sc:.95});
+    for(const x of [12,48])list.push({structure: structures.buildings.get("first"),x,y:58.16,z:f1H,yaw:Math.PI,sc:.88});
     DORM_BLDG_RECORDS.forEach(b => {
       if (!b || b.isRedRoof || b.sx>30 || (b.style !== "dorm" && b.style !== "teaching" && b.style !== "modern")) return;
       const sx = b.sx || 20, sy = b.sy || 12, h = b.h || 18, ang = b.rotZ || 0;
@@ -99,7 +101,7 @@ export function buildVegetation({
         const lx = alongX ? offset : 0;
         const ly = alongX ? 0 : offset;
         list.push({
-          x: b.cx + lx * ca - ly * sa,
+          structure: b.structure, x: b.cx + lx * ca - ly * sa,
           y: b.cy + lx * sa + ly * ca,
           z: h + 0.55,
           yaw: alongX ? ang : ang + Math.PI * 0.5,
@@ -119,6 +121,7 @@ export function buildVegetation({
     });
     im.instanceMatrix.needsUpdate = true;
     im.userData.buildingKit6=true;bldGrp.add(im);
+    trackInstances(im, list);
     facadeMicroStats.roofEquipCount = list.length;
     return im;
   })();

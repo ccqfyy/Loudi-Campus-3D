@@ -40,7 +40,7 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
       return false;
     }
     const radii=[.163,.166,.133,.087,.087,.104,.104,.069,.069,.059,.059,.087,.087,.085,.085];
-    function build(a,hit,speed,vx,vy){
+    function build(a,hit,speed,vx,vy,weapon=false){
       const k=scale(a),g=a.base,yaw=a.yaw,cos=Math.cos(yaw),sin=Math.sin(yaw),f=a.phase;
       const strength=Math.min(1,speed/27.78),side=Math.sign(hit.lat)||1;
       const tangent=sat(hit.lat*.72,-.64,.64)+side*.16;
@@ -49,7 +49,7 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
       const length=Math.hypot(ux,uy)||1;ux/=length;uy/=length;
       const b={time:0,cx:runtime.player.x,cy:runtime.player.y,slideX:hit.c*side,slideY:hit.s*side,slide:Math.abs(hit.long)>1.46?Math.max(.05,1.26-Math.abs(hit.lat)):0,level:speed<2.85?0:speed<7.6?1:2,ux,uy,k,yaw,startX:a.x,startY:a.y,
         points:[],prior:[],links:[],speed,strength,acc:0,ageOnFloor:0,flying:false,ready:false,
-        backX:a.home11?.x??a.x,backY:a.home11?.y??a.y};
+        weapon,backX:a.rig?.backX??a.home11?.x??a.x,backY:a.rig?.backY??a.home11?.y??a.y};
       a.rig=b;a.home11=null;a.check8=0;a.hold=0;bodies.add(a);
       const p=b.points,base=.845+Math.abs(Math.sin(f)*a.walk)*.033;
       function mark(i,x,h,z){p[i]=new V(a.x+k*(x*cos+z*sin),g+k*(base+h),-a.y+k*(z*cos-x*sin))}
@@ -80,6 +80,7 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
         const v=new V(ux*d+uy*cross,kick+.39*twist+(i===9||i===10?1.26:0),-uy*d+ux*cross);
         b.prior.push(p[i].clone().addScaledVector(v,-1/90));
       }
+      if (weapon) return;
       mostRecent={id:a.id,speed:+speed.toFixed(2),level:b.level,side:hit.lat,front:hit.long};hits++;
     }
     function strike(a,dx,dy,dt){
@@ -199,18 +200,76 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
       if(blocked(a,x,y)){a.walk=0;return}
       a.x=x;a.y=y;a.base=floor(x,y);a.phase+=step*4.49;a.walk=1;
     }
-    function tick(a,dt){
-      if(a.rig)advance(a,dt);else if(a.home11)returnHome(a,dt);
+    function frighten(a,x,y) {
+      const dx=a.x-x,dy=a.y-y;
+      a.fear=3.8+(a.id%6)*.36;
+      a.check8=0;
+      if (a.way) {
+        // Pick the safer direction on the existing, surveyed walking path.
+        const s=a.way.segments.find(k=>k.end>a.d) || a.way.segments[0];
+        a.escape=dx*s.dx+dy*s.dy<0?-1:1;
+      } else {
+        // Players on the courts have no walking loop. Pause their activity,
+        // keep their place, and let them run out and return along the same line.
+        a.home11 ??= {x:a.x,y:a.y};
+        const d=Math.hypot(dx,dy);
+        a.awayX=d>.01?dx/d:Math.cos(a.id);
+        a.awayY=d>.01?dy/d:Math.sin(a.id);
+      }
     }
-    function start(dt){close.length=0;for(const a of all)if(a.grace>0)a.grace-=dt;for(const a of athletes)a.show=false}
+    function fleeCourt(a,dt) {
+      const step=dt*3.45*ease(a.fear,0,1);
+      const x=a.x+step*a.awayX,y=a.y+step*a.awayY,z=floor(x,y);
+      const angle=Math.atan2(-a.awayX,a.awayY)-a.yaw;
+      a.yaw+=Math.atan2(Math.sin(angle),Math.cos(angle))*Math.min(1,dt*12);
+      if (blocked(a,x,y) || parkObstacleDepth(x,y,z+.1,.24,parkNeighbourhood(x,y,z))>.01) {
+        a.walk=0;
+        return;
+      }
+      a.x=x;a.y=y;a.base=z;a.phase+=step*3.44;a.walk=1.18;
+    }
+    function react(a,vx,vy,blast) {
+      // Light impacts use the existing stumble. Lethal impacts keep the
+      // fifteen-joint body active until it has settled against the ground.
+      const force=a.dead?(blast?9.2:3.3):blast?1.65:.56;
+      if (a.dead) a.fear=0;
+      build(a,{lat:0,long:0,nx:vx,ny:vy,c:vy,s:-vx},force,vx,vy,true);
+    }
+    function resetReaction(a) {
+      a.fear=0;
+      if (a.dead || a.rig?.weapon || a.athlete && a.home11 && !a.rig) {
+        bodies.delete(a);
+        a.rig=a.home11=null;
+        a.grace=0;
+        a.hidden12=false;
+        a.show=false;
+        if (a.athlete) a.initial=false;
+        else a.yaw=null;
+      }
+      a.dead=false;
+      a.health=100;
+    }
+    function tick(a,dt){
+      if(a.rig)advance(a,dt);
+      else if(a.athlete && a.fear>0)fleeCourt(a,dt);
+      else if(a.home11)returnHome(a,dt);
+    }
+    function start(dt){
+      close.length=0;
+      for(const a of all){
+        if(a.grace>0)a.grace-=dt;
+        if(a.fear>0)a.fear=Math.max(0,a.fear-dt);
+      }
+      for(const a of athletes)a.show=false;
+    }
     function register(a){
-      if(Math.abs(a.x-runtime.player.x)<13&&Math.abs(a.y-runtime.player.y)<13)close.push(a);
+      if(!a.dead&&Math.abs(a.x-runtime.player.x)<13&&Math.abs(a.y-runtime.player.y)<13)close.push(a);
     }
     window.__contactStats=()=>({hits,active:bodies.size,last:mostRecent});
     function unseat(a,speed,vx,vy,side){
       build(a,{lat:side,long:1.73,nx:vx,ny:vy,c:vy,s:-vx},speed,vx,vy);
     }
-    return {start,register,sweep,tick,depths,blocked,scale,athletes,unseat};
+    return {start,register,sweep,tick,depths,blocked,scale,athletes,unseat,people:all,frighten,react,resetReaction};
   })();
   return pedestrianContacts;
 }

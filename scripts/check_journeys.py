@@ -62,6 +62,10 @@ with sync_playwright() as pw:
           for (let i=0;i<4 && el('cover').classList.contains('entering');i++) await frame();
           expect(!el('cover').classList.contains('entering') && __renderStats().triangles>0, 'rendered campus');
           expect(state().springStage==='letter' && !el('spring-act').hidden && state().mode===4, 'spring letter');
+          press('Digit7');
+          press('KeyQ');
+          expect(!__weaponState().weapon && state().mode===4 && !el('weapon-toggle').offsetWidth,
+                 'weapon controls stay inactive during a delivery');
           press('KeyE');
           expect(state().springStage==='park', 'spring park');
           deliverAt(524,-56);

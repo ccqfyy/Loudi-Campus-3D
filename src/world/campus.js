@@ -16,18 +16,18 @@ export function buildCampus(context) {
   buildForecourt(context);
   buildRoundabout(context);
   buildStadium(context);
-  buildDrivingPad(context);
+  context.structures.build('driving', buildDrivingPad, context);
   buildWestTrack(context);
   const { lakePts, bank6, lotusGrp } = buildLake(context);
 
-  buildSouthGate(context);
+  context.structures.build('hero_south_gate', buildSouthGate, context);
   const { flagDefs, windFlagMat, windFlagsMesh } = buildFlags(context);
-  const { adminZ0, adminH } = buildMainBuilding(context);
-  buildComprehensiveBuilding(context);
-  const f1H = buildFirstTeachingBuilding(context);
+  const { adminZ0, adminH } = context.structures.build('main', buildMainBuilding, context);
+  context.structures.build('hero_rotunda', buildComprehensiveBuilding, context);
+  const f1H = context.structures.build('first', buildFirstTeachingBuilding, context);
   buildLibraryAndGymnasium(context);
-  buildCanteen(context);
-  buildTrainingBuilding(context);
+  context.structures.build('canteen', buildCanteen, context);
+  context.structures.build('training', buildTrainingBuilding, context);
   buildCampusBlocks(context);
 
   buildDistantHills(context);

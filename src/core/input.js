@@ -81,17 +81,23 @@ export function installKeyboard(doc, keys, runtime, controls) {
     }
     if (runtime.doorTransit) {
       consume(event);
+      runtime.weapons?.key(code, repeat);
       if (code === 'Escape' && !repeat) {
         controls.endCarDoor(true);
         controls.pauseRide();
       }
       return;
     }
+    if (runtime.weapons?.wheel.open) {
+      runtime.weapons.wheel.key(code);
+      return consume(event);
+    }
     if (code === 'Escape') {
       consume(event);
       return escape();
     }
     if (isControl(event.target)) return;
+    if (runtime.weapons?.key(code, repeat)) return consume(event);
     if (code === 'KeyE') return interact(event, true);
     if (runtime.job && blockedOnJob.has(code)) return consume(event);
     if (code === 'KeyM') {
@@ -144,5 +150,8 @@ export function installKeyboard(doc, keys, runtime, controls) {
 
   doc.addEventListener('keydown', capture, true);
   doc.defaultView.addEventListener('keydown', play);
-  doc.defaultView.addEventListener('keyup', event => { keys[event.code] = false; });
+  doc.defaultView.addEventListener('keyup', event => {
+    keys[event.code] = false;
+    if (event.code === 'Tab') runtime.weapons?.wheel.close(true);
+  });
 }

@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { addSlopedRampPrism } from './ramp.js';
 
 export function buildLibraryAndGymnasium(context) {
-  buildLibrary(context);
-  buildGymnasium(context);
+  context.structures.build('library', buildLibrary, context);
+  context.structures.build('hero_gymnasium', buildGymnasium, context);
   // Both interiors use world coordinates after the exteriors have been surveyed.
   const { MOD, bldGrp, colliders, M, batcher, addBox, addCyl } = context;
-  MOD.buildRichInteriors(bldGrp, colliders, M, batcher, addBox, addCyl);
+  MOD.buildRichInteriors(bldGrp, colliders, M, batcher, addBox, addCyl, context.structures);
 }
 
 function buildLibrary({

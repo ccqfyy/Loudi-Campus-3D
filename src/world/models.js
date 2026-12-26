@@ -1,3 +1,4 @@
+import { trackInstances } from './structures.js';
 import * as THREE from 'three';
 import DATA from '../data/campus.json';
 import { mergeBufferGeos } from '../rendering/merge.js';
@@ -124,6 +125,7 @@ function createInstancedBatcher() {
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = (k === "terracottaBox" || k === "whiteBox" || k === "creamBox");
       im.receiveShadow = true;
+      trackInstances(im, mats);
       parent.add(im);
       // setMatrixAt copies every transform into the instance buffer.
       mats.length = 0;
@@ -167,7 +169,8 @@ function buildLoftedQuadStrip(rings, closedLoop = false) {
   return geo;
 }
 
-function buildRichInteriors(bldGrp, colliders, M, batcher, addBox, addCyl) {
+function buildRichInteriors(bldGrp, colliders, M, batcher, addBox, addCyl, structures) {
+  const endLibrary = structures.begin('library');
   // 1. New Library 1F Reading Hall & Open Courtyard Atrium (X=398, Y=91)
   const libX = 362, libY = 71;
   addBox(bldGrp, libX, libY - 10, 0.02, 24, 46, 0.08, M.plazaGranite, 0, false);
@@ -244,6 +247,8 @@ function buildRichInteriors(bldGrp, colliders, M, batcher, addBox, addCyl) {
   bldGrp.add(libLight);
 
   // 2. Gymnasium Indoor Basketball Arena (X=314, Y=205)
+  endLibrary();
+  const endGym = structures.begin('hero_gymnasium');
   const gymX = 332, gymY = 205;
   addBox(bldGrp, gymX, gymY, 0.02, 88, 66, 0.06, M.plazaGranite, 0, false);
   const courtGeo = new THREE.BoxGeometry(36, 0.08, 22.5);
@@ -314,6 +319,7 @@ function buildRichInteriors(bldGrp, colliders, M, batcher, addBox, addCyl) {
   const gymLight = new THREE.PointLight(0xfff1d6, 1.55, 72);
   gymLight.position.set(gymX, 11.5, -gymY);
   bldGrp.add(gymLight);
+  endGym();
 }
 
 function buildTreePrototypes(sp) {

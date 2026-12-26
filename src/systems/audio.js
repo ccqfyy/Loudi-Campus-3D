@@ -96,7 +96,29 @@ export function createAudio({ shouldMute, getGroundHeight }, runtime) {
       }
       snapshot={wet,lake,court:court[0],inside,motion}
     }
-    return {tick,mute,wing(){for(let j=0;j<5;j++)pulse(810,240,.17,.088,Math.cos(j)*.58,j*.082,'noise')},
+    function weapon(kind, volume) {
+      if (kind === 'loaded') {
+        pulse(2400, 1200, .065, .23, .28, 0, 'noise');
+        pulse(1100, 460, .09, .3, .28, .082, 'noise');
+        return;
+      }
+      if (kind === 'rifle') {
+        pulse(242, 65, .128, .24);
+        pulse(4150, 470, .14, .81, .12, 0, 'noise');
+        pulse(716, 200, .21, .35, -.14, .03, 'noise');
+        return;
+      }
+      if (kind === 'rumble') {
+        pulse(172, 46, 1.3, .56 * volume, 0, 0, 'noise');
+        pulse(940, 205, .62, .27 * volume, .16, .06, 'noise');
+        return;
+      }
+      const heavy = kind === 'blast', duration = heavy ? 1.35 : kind === 'rpg' ? .64 : .27;
+      pulse(heavy ? 102 : 168, 37, duration, .33 * volume);
+      pulse(heavy ? 860 : 3100, 84, duration, .87 * volume, 0, 0, 'noise');
+      pulse(360, 64, duration * 1.6, .51 * volume, -.14, .056, 'noise');
+    }
+    return {tick,mute,weapon,wing(){for(let j=0;j<5;j++)pulse(810,240,.17,.088,Math.cos(j)*.58,j*.082,'noise')},
       info:()=>({...snapshot,calls,muted,activeNodes:srcs.size}),
       close(){
         mute(true);for(const s of srcs){try{s.stop(ctx.currentTime+.1)}catch{}}

@@ -3,15 +3,17 @@ import { buildManufacturingCenter } from './training.js';
 
 export function buildCampusBlocks(context) {
   const {
-    worldGrp, bldGrp, M, batcher, colliders,
+    structures, worldGrp, bldGrp, M, batcher, colliders,
     addBox, addContactAO, minimapBuildings, DORM_BLDG_RECORDS, surveyBlock,
   } = context;
 
-  function addBlock(cx, cy, sx, sy, floors = 6, style = "dorm", rotZ = 0, addToMinimap = true) {
+  function addBlock(cx, cy, sx, sy, floors = 6, style = "dorm", rotZ = 0, finishRoof) {
+    const end = structures.begin();
     const isDorm = style === "dorm";
     const fh = isDorm ? 3.25 : 3.65;
     const h = floors * fh;
-    DORM_BLDG_RECORDS.push({ cx, cy, sx, sy, floors, h, style, rotZ, isRedRoof: false });
+    const record = { cx, cy, sx, sy, floors, h, style, rotZ, isRedRoof: false };
+    DORM_BLDG_RECORDS.push(record);
     const wallMat = style === "teaching" ? M.terracotta : M.white;
     const wallKey = style === "teaching" ? "terracottaBox" : "whiteBox";
     const accentMat = style === "modern" ? M.silver : M.terracotta;
@@ -67,52 +69,67 @@ export function buildCampusBlocks(context) {
 
     // Register exact OBB collider for ALL buildings regardless of angle!
     colliders.push({ type: "obb", cx, cy, hw: sx * 0.5, hd: sy * 0.5, cos: ca, sin: sa, maxZ: h });
-    if (addToMinimap) {
-      minimapBuildings.push({ cx, cy, sx, sy, rotZ, kind: style });
-    }
+    minimapBuildings.push({ cx, cy, sx, sy, rotZ, kind: style });
+    finishRoof?.(record);
+    record.structure = end();
   }
 
-  addBlock(359,141,60,13,4,"modern");
-  addBox(bldGrp,359,141,15.15,60.6,13.6,.42,M.darkGranite);
-  addBlock(211,54,76,21,2,"modern");
-  addBox(bldGrp,211,54,7.6,77,22,1.2,M.redRoof);
-  addBox(bldGrp,254,53,0,10,18,6.9,M.cream,0,true,true);
-  minimapBuildings.push({cx:254,cy:53,sx:10,sy:18,rotZ:0,kind:'modern'});
+  addBlock(359,141,60,13,4,"modern", 0, () => {
+    addBox(bldGrp,359,141,15.15,60.6,13.6,.42,M.darkGranite);
+  });
+  addBlock(211,54,76,21,2,"modern", 0, () => {
+    addBox(bldGrp,211,54,7.6,77,22,1.2,M.redRoof);
+    addBox(bldGrp,254,53,0,10,18,6.9,M.cream,0,true,true);
+    minimapBuildings.push({cx:254,cy:53,sx:10,sy:18,rotZ:0,kind:'modern'});
+  });
 
   // 北门 & 西北门
   [-1, 1].forEach(s => {
+    const endNorth = structures.begin('north_gate');
     addBox(bldGrp, 171 + s * 5.8, 260, 0, 2.0, 1.6, 4.8, M.darkGranite, 0, true, true);
     addBox(bldGrp, 171 + s * 5.8, 260, 4.8, 2.4, 2.0, 0.3, M.gold);
+    endNorth();
+    const endWest = structures.begin('nw_gate');
     addBox(bldGrp, -524, -104 + s * 4.8, 0, 1.6, 1.8, 4.2, M.darkGranite, 0, true, true);
     addBox(bldGrp, -524, -104 + s * 4.8, 4.2, 2.0, 2.1, 0.3, M.gold);
+    endWest();
   });
+  const endNorth = structures.begin('north_gate');
   addBox(bldGrp, 161, 258, 0, 3.6, 3.2, 3.0, M.terracotta, 0, true, true);
   addBox(bldGrp, 161, 258, 1.1, 2.2, 3.32, 1.2, M.glassWin, 0, false);
   addBox(bldGrp, 161, 258, 3.0, 4.4, 4.0, 0.28, M.white);
+  endNorth();
+  const endWest = structures.begin('nw_gate');
   addBox(bldGrp, -522, -96.5, 0, 3.2, 3.2, 3.0, M.terracotta, 0, true, true);
   addBox(bldGrp, -522, -96.5, 1.1, 3.32, 2.2, 1.2, M.glassWin, 0, false);
   addBox(bldGrp, -522, -96.5, 3.0, 3.8, 3.8, 0.26, M.white);
 
+  endWest();
   buildManufacturingCenter(context);
 
   // 智控大楼 / 农林实训 / 园林花卉 / 商学院实训 / 汽车学院 / 建筑艺术中心 / 第三食堂 / 后勤中心 / 教职工食堂 / 篮球场北教学楼
   addBlock(26,99,89,26,4,'modern');
   // Low service roofs and greenhouse rows, no inferred department or room numbers.
   function roofMass(cx,cy,sx,sy,H,mat,rotZ=0){
+    const end = structures.begin();
     addBox(bldGrp,cx,cy,0,sx,sy,H,M.cream,rotZ,true,true);
     addBox(bldGrp,cx,cy,H,sx+.4,sy+.4,.38,mat,rotZ,true);
     minimapBuildings.push({cx,cy,sx,sy,rotZ,kind:'modern'});
+    end();
   }
   roofMass(9,137,31,10,5,M.blueRoof);roofMass(9,155,32,12,5,M.blueRoof);
   roofMass(48,155,27,13,5,M.blueRoof);
   roofMass(16,209,19,34,3.6,M.glassBlue);roofMass(49,218,18,26,3.6,M.glassBlue);
   roofMass(50,190,32,19,3.5,M.glassBlue);roofMass(-19,208,17,33,4,M.plazaGranite);
-  addBlock(-79,50,75,19,3,"modern");
-  addBox(bldGrp,-79,50,11.50,75.6,19.6,.4,M.plazaGranite);
-  addBlock(-79,21,75,22,3,"modern");
-  addBox(bldGrp,-96,21,11.50,41,22.5,.55,M.blueRoof);
-  addBox(bldGrp,-58.5,21,11.50,34,22.5,.4,M.plazaGranite);
+  addBlock(-79,50,75,19,3,"modern", 0, () => {
+    addBox(bldGrp,-79,50,11.50,75.6,19.6,.4,M.plazaGranite);
+  });
+  addBlock(-79,21,75,22,3,"modern", 0, () => {
+    addBox(bldGrp,-96,21,11.50,41,22.5,.55,M.blueRoof);
+    addBox(bldGrp,-58.5,21,11.50,34,22.5,.4,M.plazaGranite);
+  });
 
+  const endArt = structures.begin();
   const applySurvey = surveyBlock(-136,65,-156,55,1.29,1.17);
   // 建筑与艺术设计中心（对照高德卫星图：北栋红坡顶教学楼 + 南栋灰顶带采光天窗实训楼 + 西南方形景观水池）
   addBox(bldGrp, -136, 65, 0, 46, 12.6, 9.6, M.white, 0, true, true);
@@ -127,8 +144,10 @@ export function buildCampusBlocks(context) {
   batcher.addRecessedFacade([-158, 58.6], [-114, 58.6], 0.8, 3, 2.9, 8, { wallKey: "whiteBox", frameKey: "mullion", pierRatio: 0.28, spandrelH: 0.9 });
   minimapBuildings.push({ cx: -136, cy: 65, sx: 46, sy: 13, rotZ: 0, kind: "teaching" });
 
-  addBlock(-136, 36, 44, 14, 3, "modern");
-  addBox(bldGrp, -136, 36, 11.50, 36, 6.2, 0.65, M.glassBlue, 0, true, false); // 南栋屋顶条形采光天窗
+  endArt();
+  addBlock(-136, 36, 44, 14, 3, "modern", 0, () => {
+    addBox(bldGrp, -136, 36, 11.50, 36, 6.2, 0.65, M.glassBlue, 0, true, false); // 南栋屋顶条形采光天窗
+  });
 
   addBox(worldGrp, -146, 14, 0.02, 15.5, 13.5, 0.35, M.plazaGranite, 0, true, false);
   addBox(worldGrp, -146, 14, 0.22, 13.2, 11.2, 0.18, M.glassBlue, 0, false, false);
@@ -138,16 +157,17 @@ export function buildCampusBlocks(context) {
   addBlock(-145,-42,43,15,3,"teaching");
 
   function addRedRoofBldg(cx, cy, sx, sy, fl, style = "dorm") {
-    addBlock(cx, cy, sx, sy, fl, style);
-    if (DORM_BLDG_RECORDS.length) DORM_BLDG_RECORDS[DORM_BLDG_RECORDS.length - 1].isRedRoof = true;
-    const hTop=fl*(style==="dorm"?3.25:3.65)+.55+sy*.26*Math.sin(.34)-1.05;
-    const slopeGeo = new THREE.BoxGeometry(sx + 1.4, 0.32, sy * 0.56);
-    [-1, 1].forEach(side => {
-      const m = new THREE.Mesh(slopeGeo, M.redRoof);
-      m.position.set(cx, hTop + 1.05, -(cy + side * sy * 0.25));
-      m.rotation.x=side*.34;
-      m.castShadow = true; m.receiveShadow = true;
-      bldGrp.add(m);
+    addBlock(cx, cy, sx, sy, fl, style, 0, record => {
+      record.isRedRoof = true;
+      const hTop=fl*(style==="dorm"?3.25:3.65)+.55+sy*.26*Math.sin(.34)-1.05;
+      const slopeGeo = new THREE.BoxGeometry(sx + 1.4, 0.32, sy * 0.56);
+      [-1, 1].forEach(side => {
+        const m = new THREE.Mesh(slopeGeo, M.redRoof);
+        m.position.set(cx, hTop + 1.05, -(cy + side * sy * 0.25));
+        m.rotation.x=side*.34;
+        m.castShadow = true; m.receiveShadow = true;
+        bldGrp.add(m);
+      });
     });
   }
   addRedRoofBldg(298,115,36,13,4);

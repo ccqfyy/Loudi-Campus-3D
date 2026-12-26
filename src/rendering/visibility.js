@@ -159,6 +159,7 @@ export function createVisibility({
         if(!cells.has(k))cells.set(k,{x:u,z:w,idx:[]});
         cells.get(k).idx.push(i);
       }
+      if (o.structureOwners) o.structureSource = { raw, cols };
       o.userData.streaming12=true;
       const group = {o,bark,leaf,detail,raw,cols,cells:[...cells.values()]};
       groups.push(group);
@@ -173,12 +174,15 @@ export function createVisibility({
     const streamFaces = createStaticCells(batchedStaticGrp.children, runtime.renderer);
 
     const prev=new THREE.Vector3(1e4,1e4,1e4),dir=new THREE.Vector3();
+    let structureRevision = 0;
     let rev12=-1,quality='',aspect=0,previousFov9=0;
     return function(view=camera){
       const p=view.position;
       view.getWorldDirection(f);
       for (const stream of streams) stream(view, runtime.currentQuality === 'low', crash12.revision);
-      if(rev12===crash12.revision&&prev.distanceToSquared(p)<12 && dir.dot(f)>.994 && quality===runtime.currentQuality && view.aspect===aspect&&Math.abs(previousFov9-view.fov)<1.5)return;
+      const changed = structureRevision !== (runtime.structures?.revision ?? 0);
+      structureRevision = runtime.structures?.revision ?? 0;
+      if(!changed&&rev12===crash12.revision&&prev.distanceToSquared(p)<12 && dir.dot(f)>.994 && quality===runtime.currentQuality && view.aspect===aspect&&Math.abs(previousFov9-view.fov)<1.5)return;
       const force = rev12 !== crash12.revision || quality !== runtime.currentQuality;
       rev12=crash12.revision;previousFov9=view.fov;
       prev.copy(p);dir.copy(f);quality=runtime.currentQuality;aspect=view.aspect;
@@ -199,7 +203,7 @@ export function createVisibility({
         const crownDistance = (low ? 64 : high ? 235 : 145) + Math.max(0, p.y - 36);
         // Skip buffer copies and uploads if the same cells and LODs are still
         // visible. Trunks share one far buffer and must be packed together.
-        let dirty = force || bark;
+        let dirty = force || bark || (changed && !!o.structureOwners);
         for (const cell of g.cells) {
           v.set(cell.x-p.x,6-p.y,cell.z-p.z);
           const dist=v.length();
@@ -215,7 +219,7 @@ export function createVisibility({
           const simplified = bark && cell.level === 2;
           const distant = far && cell.level === 2;
           for(const i of cell.idx){
-            if(o.userData.felled12?.has(i))continue;
+            if(o.userData.felled12?.has(i) || o.structureOwners?.[i]?.fracture)continue;
             const slot = distant ? farCount++ : simplified ? farCursor++ : n++;
             const dst = distant ? far.instanceMatrix.array : simplified ? farArr : arr;
             const color = distant ? far.instanceColor.array : ca;

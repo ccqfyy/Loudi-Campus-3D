@@ -9,6 +9,7 @@ export function installPointerControls(
     $id,
     pressStart,
     inPause,
+    pauseRide,
     showActionToast,
     playBell,
     setMode,
@@ -34,12 +35,45 @@ export function installPointerControls(
       view.orbitPitch = THREE.MathUtils.clamp(view.orbitPitch + dy * (touch ? 0.0055 : 0.005), 0.15, 1.35);
       return;
     }
-    const sensitivity = touch ? 0.0045 : 0.004;
+    const sensitivity = (touch ? 0.0045 : 0.004) * (walking.zoom ? .52 : 1);
+    if (walking.armed) {
+      walking.walkCameraYaw -= dx * sensitivity;
+      player.pitch = THREE.MathUtils.clamp(player.pitch - dy * sensitivity, -1.32, 1.32);
+      return;
+    }
     if (!(runtime.camMode === 4 && runtime.parkAssist && runtime.activeVehicle.userData.type === 'sport')) {
       player.yaw -= dx * sensitivity;
     }
     player.pitch = THREE.MathUtils.clamp(player.pitch - dy * sensitivity, -0.85, 0.85);
   }
+  const canvas = renderer.domElement;
+  const locked = () => document.pointerLockElement === canvas;
+  let wantsLock = false, hadLock = false;
+  // Some hosts embed the game without allow-pointer-lock. Ordinary mouse
+  // motion and touch still aim in that case. Only request on user gestures.
+  function lockAim() {
+    if (!walking.armed || !canvas.requestPointerLock || locked() || inPause() ||
+        window.matchMedia?.('(any-pointer: fine)').matches === false) return;
+    wantsLock = true;
+    try {
+      canvas.requestPointerLock()?.catch(() => {});
+    } catch { /* Cursor motion remains available in embedded browsers. */ }
+  }
+  function unlockAim() {
+    wantsLock = false;
+    if (locked()) document.exitPointerLock();
+  }
+  document.addEventListener?.('pointerlockchange', () => {
+    const wasLocked = hadLock;
+    hadLock = locked();
+    if (hadLock && !wantsLock) unlockAim();
+    // Browsers may consume Escape themselves and emit only this event.
+    if (wasLocked && !hadLock && wantsLock && walking.armed) {
+      wantsLock = false;
+      if (runtime.weapons.wheel.open) runtime.weapons.wheel.close();
+      else pauseRide();
+    }
+  });
   let dragging = false,
     lastMX = 0,
     lastMY = 0;
@@ -47,6 +81,7 @@ export function installPointerControls(
     downMY = 0;
   let orbitY = 0;
   const canOrbit = () =>
+    !walking.armed &&
     !runtime.cinemaActive &&
     ((runtime.camMode === 2 && walking.walkPov === 'third') ||
       (runtime.camMode === 4 &&
@@ -58,13 +93,25 @@ export function installPointerControls(
     !runtime.spotCamTransition &&
     !runtime.loop727.onboard;
   renderer.domElement.addEventListener('contextmenu', e => {
-    if (canOrbit()) e.preventDefault();
+    if (walking.armed || canOrbit()) e.preventDefault();
   });
   window.addEventListener('blur', () => {
     walking.orbitDragging = false;
     dragging = false;
   });
   renderer.domElement.addEventListener('mousedown', e => {
+    if (walking.armed) {
+      e.preventDefault();
+      if (runtime.weapons.wheel.open || inPause()) return;
+      lockAim();
+      if (e.button === 0) runtime.weapons.press();
+      else if (e.button === 2) {
+        walking.zoom = true;
+        lastMX = e.clientX;
+        lastMY = e.clientY;
+      }
+      return;
+    }
     if (e.button === 2 && canOrbit()) {
       walking.orbitDragging = true;
       walking.orbitX = e.clientX;
@@ -79,8 +126,13 @@ export function installPointerControls(
     if (runtime.spotCamLock || runtime.spotCamTransition) clearPhotoSpotCamera();
   });
   window.addEventListener('mouseup', e => {
+    if (walking.armed) {
+      if (e.button === 0) runtime.weapons.lift();
+      if (e.button === 2) walking.zoom = dragging = false;
+      return;
+    }
     if (e.button === 2) walking.orbitDragging = false;
-    if (dragging && e.target === renderer.domElement && Math.hypot(e.clientX - downMX, e.clientY - downMY) < 6) {
+    if (e.button === 0 && dragging && e.target === renderer.domElement && Math.hypot(e.clientX - downMX, e.clientY - downMY) < 6) {
       handleCanvasBuildingClick(e);
     }
     dragging = false;
@@ -100,6 +152,16 @@ export function installPointerControls(
       walking.orbitYaw = Math.atan2(Math.sin(a), Math.cos(a));
       return;
     }
+    if (walking.armed) {
+      if (inPause() || runtime.panel || document.hidden) return;
+      const dx = e.movementX || 0, dy = e.movementY || 0;
+      if (runtime.weapons.wheel.open) {
+        if (locked()) runtime.weapons.wheel.move(dx, dy);
+      } else if (locked() || e.target === canvas || walking.zoom) {
+        look(dx, dy, false);
+      }
+      return;
+    }
     if (!dragging) return;
     const dx = e.clientX - lastMX,
       dy = e.clientY - lastMY;
@@ -110,6 +172,10 @@ export function installPointerControls(
   renderer.domElement.addEventListener(
     'wheel',
     e => {
+      if (walking.armed && e.deltaY) {
+        if (runtime.weapons.wheel.open) return runtime.weapons.wheel.scroll(e.deltaY);
+        return runtime.weapons.cycle(Math.sign(e.deltaY));
+      }
       if (runtime.camMode === 1) view.orbitDist = Math.max(25, Math.min(320, view.orbitDist + e.deltaY * 0.08));
       else if (runtime.camMode === 4 && runtime.ridingPov !== 'fpv')
         view.chaseCamDist = Math.max(3.2, Math.min(8.8, view.chaseCamDist + e.deltaY * 0.004));
@@ -181,6 +247,8 @@ export function installPointerControls(
   tPad.addEventListener('touchcancel', resetJoystick);
 
   // Two-Finger Pinch-to-Zoom & Single-Finger Touch Look on 3D Canvas
+  // Joystick and fire-button fingers belong to separate targets. They must
+  // not turn a single-finger camera drag into a pinch.
   let touchOrigin = null;
   let canvasTouchMode = null,
     lastTouchX = 0,
@@ -189,13 +257,14 @@ export function installPointerControls(
   renderer.domElement.addEventListener(
     'touchstart',
     e => {
+      if (walking.armed) e.preventDefault();
       if (runtime.spotCamLock || runtime.spotCamTransition) clearPhotoSpotCamera();
-      if (e.touches.length === 2) {
+      if (e.targetTouches.length === 2) {
         e.preventDefault();
         canvasTouchMode = 'pinch';
-        lastPinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      } else if (e.touches.length === 1) {
-        const t = e.touches[0];
+        lastPinchDist = Math.hypot(e.targetTouches[0].clientX - e.targetTouches[1].clientX, e.targetTouches[0].clientY - e.targetTouches[1].clientY);
+      } else if (e.targetTouches.length === 1) {
+        const t = e.targetTouches[0];
         touchOrigin = [t.clientX, t.clientY, performance.now()];
         canvasTouchMode = 'look';
         lastTouchX = t.clientX;
@@ -207,9 +276,9 @@ export function installPointerControls(
   renderer.domElement.addEventListener(
     'touchmove',
     e => {
-      if (e.touches.length === 2) {
+      if (e.targetTouches.length === 2) {
         e.preventDefault();
-        const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        const dist = Math.hypot(e.targetTouches[0].clientX - e.targetTouches[1].clientX, e.targetTouches[0].clientY - e.targetTouches[1].clientY);
         if (lastPinchDist > 10) {
           const delta = lastPinchDist - dist;
           if (runtime.camMode === 1) view.orbitDist = Math.max(25, Math.min(320, view.orbitDist + delta * 0.45));
@@ -217,9 +286,9 @@ export function installPointerControls(
             view.chaseCamDist = Math.max(3.2, Math.min(8.8, view.chaseCamDist + delta * 0.015));
         }
         lastPinchDist = dist;
-      } else if (canvasTouchMode === 'look' && e.touches.length === 1) {
+      } else if (canvasTouchMode === 'look' && e.targetTouches.length === 1) {
         e.preventDefault();
-        const t = e.touches[0];
+        const t = e.targetTouches[0];
         const dx = t.clientX - lastTouchX,
           dy = t.clientY - lastTouchY;
         lastTouchX = t.clientX;
@@ -234,7 +303,7 @@ export function installPointerControls(
     e => {
       if (
         canvasTouchMode === 'look' &&
-        e.touches.length === 0 &&
+        e.targetTouches.length === 0 &&
         touchOrigin &&
         e.changedTouches[0] &&
         performance.now() - touchOrigin[2] < 410
@@ -242,12 +311,12 @@ export function installPointerControls(
         const t = e.changedTouches[0];
         if (Math.hypot(t.clientX - touchOrigin[0], t.clientY - touchOrigin[1]) < 6) {
           e.preventDefault();
-          handleCanvasBuildingClick(t);
+          if (!walking.armed) handleCanvasBuildingClick(t);
         }
       }
       touchOrigin = null;
-      if (e.touches.length < 2) lastPinchDist = 0;
-      if (e.touches.length === 0) {
+      if (e.targetTouches.length < 2) lastPinchDist = 0;
+      if (e.targetTouches.length === 0) {
         canvasTouchMode = null;
       }
     },
@@ -318,7 +387,7 @@ export function installPointerControls(
 
   return {
     view,
-    release,
+    release, lockAim, unlockAim,
     get touchX() {
       return touchX;
     },

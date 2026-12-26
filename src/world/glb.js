@@ -183,14 +183,16 @@ function parseGlbBuffer(buffer, name) {
   return { grp, tris: Math.round(tris), bytes: buffer.byteLength };
 }
 
-export function mountAll(parentGroup,frames, models) {
+export function mountAll(parentGroup,frames, models, structures) {
 
   HERO_NAMES.forEach(name => {
     try {
       if (models[name]) {
         const buf = models[name];
         const { grp, tris, bytes } = parseGlbBuffer(buf, name);
+        const end = structures.begin(name);
         if(frames[name])grp.applyMatrix4(frames[name]);parentGroup.add(grp);
+        end();
         stats.loaded += 1;
         stats.totalTris += tris;
         stats.totalBytes += bytes;

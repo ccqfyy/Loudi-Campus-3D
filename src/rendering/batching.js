@@ -1,4 +1,5 @@
 import { mergeSolidVertexColored, mergeStaticGeometries } from "./merge.js";
+import { trackSpan } from '../world/structures.js';
 import * as THREE from 'three';
 
 export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp, indexed = false }) {
@@ -228,15 +229,16 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp, inde
       const normOut = new Float32Array(totalV * 3);
       const uvOut = new Float32Array(totalV * 2);
       let off = 0;
-      prepped.forEach(g => {
+      const atlasGeo = new THREE.BufferGeometry();
+      prepped.forEach((g, i) => {
         const c = g.attributes.position.count;
+        trackSpan(atlasGeo, signAtlasItems[i].mesh.structure, off, c, off, c);
         posOut.set(g.attributes.position.array, off * 3);
         normOut.set(g.attributes.normal.array, off * 3);
         uvOut.set(g.attributes.uv.array, off * 2);
         off += c;
         g.dispose();
       });
-      const atlasGeo = new THREE.BufferGeometry();
       atlasGeo.setAttribute("position", new THREE.BufferAttribute(posOut, 3));
       atlasGeo.setAttribute("normal", new THREE.BufferAttribute(normOut, 3));
       atlasGeo.setAttribute("uv", new THREE.BufferAttribute(uvOut, 2));

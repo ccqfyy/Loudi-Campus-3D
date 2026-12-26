@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
 <link rel="icon" href="data:," />
 <title>月塘来信 · 娄底职业技术学院｜V13.1.1 · 动感校园</title>
-  <script type="module" crossorigin src="./assets/index-BwpFTij_.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DJrOLxu9.css">
+  <script type="module" crossorigin src="./assets/index--NLOtnsj.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BI0VoVIg.css">
 </head>
 <body>
 <div id="canvas-wrap"></div>
@@ -85,6 +85,7 @@
 <nav id="dock" class="hud">
   <button id="atlas-btn" title="校园地图与导航 (M)" aria-label="校园地图"><svg><use href="#map"/></svg><span>地图</span></button>
   <button id="lens-btn" title="取景与明信片" aria-label="拍照"><svg><use href="#cam"/></svg><span>取景</span></button>
+  <button id="weapon-toggle" title="装备或收起武器 (Q)" aria-label="装备或收起武器" aria-pressed="false" aria-keyshortcuts="Q"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6M11 12h2"/></svg><span>武器</span></button>
   <button id="mobile-panel-toggle" title="场景与设置" aria-label="场景与设置"><svg><use href="#cog"/></svg><span>设置</span></button>
   <button id="hold-btn" title="暂停与帮助 (Esc)" aria-label="暂停"><svg><use href="#pause"/></svg></button>
 </nav>
@@ -340,7 +341,26 @@
 </div>
 
 
-<div id="controls-bar" class="hud"><kbd>W A S D</kbd> 移动　<kbd>空格</kbd> 刹车　<kbd>V</kbd> 视角　<kbd>Esc</kbd> 暂停与帮助</div>
+<div class="hud" id="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<section id="weapon-select" class="hud" aria-label="武器选择">
+  <div class="weapon-slots">
+    <button data-weapon="pistol" title="手枪 (5)"><svg viewBox="0 0 54 24"><path d="M6 2h40v6H24l-2 6h-7l-1 8H6l3-13H6zM16 9l-1 3h5l1-3z" fill-rule="evenodd"/></svg>手枪</button>
+    <button data-weapon="rifle" title="自动步枪 (6)"><svg viewBox="0 0 54 24"><path d="M1 8h12V5h5V2h11v3h13v3h11v3H33l3 9-6 2-4-10h-5l-3 8h-5l2-8H8l-7 5z"/></svg>步枪</button>
+    <button data-weapon="rpg" title="RPG (7)"><svg viewBox="0 0 54 24"><path d="M1 5l7 3h10V4h7v4h11l7-3 10 5-10 5-7-3h-6v7h-3v-7h-5l-2 8h-5l2-8H8l-7 3z"/></svg>RPG</button>
+  </div>
+  <div class="weapon-readout"><button id="weapon-ammo" title="装填 (R)" aria-label="装填"></button><span id="weapon-status"></span></div>
+  <small>鼠标转向 · 右键瞄准 · 左键开火<br>Tab 轮盘 · V 视角 · Q 收起</small>
+</section>
+<div id="weapon-wheel" hidden>
+  <div class="wheel-ring">
+    <span class="wheel-item">5</span>
+    <span class="wheel-item">6</span>
+    <span class="wheel-item">7</span>
+    <span class="wheel-item"><svg viewBox="0 0 32 32"><path d="M10 7h12v3h-2v10h4l-8 7-8-7h4V10h-2z"/></svg>收起</span>
+    <div class="wheel-center" role="status"><strong></strong><small>松开 Tab 确认</small></div>
+  </div>
+</div>
+<div id="controls-bar" class="hud"><kbd>W A S D</kbd> 移动　<kbd>空格</kbd> 刹车　<kbd>V</kbd> 视角　<kbd>Q</kbd> 武器　<kbd>Esc</kbd> 暂停与帮助</div>
 <div id="touch-pad" aria-label="虚拟摇杆">
   <span class="joy-dir jd-n">▲</span><span class="joy-dir jd-s">▼</span>
   <span class="joy-dir jd-w">◀</span><span class="joy-dir jd-e">▶</span>
@@ -352,6 +372,8 @@
   <button class="t-act" id="t-pov" type="button">视角</button>
   <button class="t-act" id="t-bell" type="button">车铃</button>
   <button class="t-act" id="t-mount" type="button">下车</button>
+  <button class="t-act" id="t-fire" type="button">开火</button>
+  <button class="t-act" id="t-aim" type="button" aria-pressed="false">瞄准</button>
   <button class="t-act" id="t-park" type="button" aria-label="切换跑车泊车挡" aria-pressed="false" hidden>泊车</button>
 </div>
 

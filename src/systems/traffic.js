@@ -91,8 +91,9 @@ export function createTraffic({
       root.position.set(a.x,a.base,-a.y);root.scale.setScalar(k);
       const lean=b?.stumble||0,cs=Math.cos(a.yaw),sn=Math.sin(a.yaw);
       root.rotation.set(lean*.335*(sn*b?.ux-cs*b?.uy)||0,a.yaw,-lean*.31*(cs*b?.ux+sn*b?.uy)||0,'YXZ');
+      if (!b && a.fear>0) root.rotation.x=-.16*S(a.fear,0,.8);
       root.updateMatrix();
-      dress(a,near,rain&&!b);
+      dress(a,near,rain&&!b&&!a.fear);
     }
     function limbs11(a,p,coat,denim,face,short,bag){
       const k=a.rig.k;
@@ -166,7 +167,7 @@ export function createTraffic({
         const elbowZ=grab?-.065:-.014+.123*sway-.094*stagger;
         let wx=grab?.19:.226*s-.12*look8,wy=grab?b+.31:b-.036+.041*Math.abs(sway)+.40*look8,wz=grab?-.30:elbowZ-.065+.103*sway-.25*look8;
         if(stagger){wx+=stagger*s*.257;wy+=stagger*(.42+s*.067);wz-=stagger*.101}
-        if(person.athlete){
+        if(person.athlete||person.fear>0){
           wy+=.262+.083*sway;wz-=.155;
           if(person.ball&&s===1){wy=person.ball;wz=-.369;wx=.317;}
         }
@@ -486,26 +487,28 @@ export function createTraffic({
       for(const a of npcList){a.show=false;if(a.hidden12)continue;
         const w=a.way,k=w.use;
         let density=k==='meal'?.27+.78*food:k==='sport'?.35+.64*play:k==='class'?.53+.53*classHour:k==='gate'?.88:k==='lake'?.75:.86;
-        if(!a.rig&&!a.home11&&a.priority>density*(1-.78*dark)*(rain?.84:1))continue;
+        if(!a.rig&&!a.home11&&!a.fear&&a.priority>density*(1-.78*dark)*(rain?.84:1))continue;
         active++;
         if(a.rig||a.home11){
           pedestrianContacts.tick(a,dt);if(a.hidden12)continue;
         }else{
-          const reading=!rain&&a.id%6===1&&Math.sin(now*.42+a.id*1.77)>.925;
+          const reading=!a.fear&&!rain&&a.id%6===1&&Math.sin(now*.42+a.id*1.77)>.925;
           a.check8=(a.check8||0)+((reading?1:0)-(a.check8||0))*Math.min(1,dt*5);
-          const pace=a.speed*(rain?1.19:1),step=pace*dt*(1-a.check8*.93);
-          let p=read(a,a.d+step);
+          const panic=S(a.fear||0,0,.85);
+          const sign=a.fear?a.escape:1;
+          const pace=a.speed*(rain?1.19:1)*(1+panic*1.95),step=pace*dt*(1-a.check8*.93);
+          let p=read(a,a.d+sign*step);
           if(a.yaw!==null&&pedestrianContacts.blocked(a,p.x,p.y)){
             p=read(a,a.d);a.walk=0;
           }else{
-            a.walk=dt?step/(dt*pace):0;
-            a.d=(a.d+step)%w.length;a.phase+=step*4.49;
+            a.walk=dt?step/(dt*pace)*(1+panic*.22):0;
+            a.d=(a.d+sign*step+w.length)%w.length;a.phase+=step*(4.49-panic*1.16);
           }
           a.x=p.x;a.y=p.y;
-          const ahead=read(a,a.d+.41),yaw=Math.atan2(p.x-ahead.x,ahead.y-p.y);
+          const ahead=read(a,a.d+sign*.41),yaw=Math.atan2(p.x-ahead.x,ahead.y-p.y);
           if(a.yaw===null)a.yaw=yaw;
           a.yaw+=Math.atan2(Math.sin(yaw-a.yaw),Math.cos(yaw-a.yaw))*Math.min(1,dt*11);
-          a.base=(a.x>=350.81&&a.x<=373.19&&a.y>31.7&&a.y<84)?getGroundHeight(a.x,a.y):Math.max(w.h,bank6.height(a.x,a.y));
+          a.base=(a.x>=350.81&&a.x<=373.19&&a.y>31.7&&a.y<84)?getGroundHeight(a.x,a.y):Math.max(w.h,bank6.height(a.x,a.y),getGroundHeight(a.x,a.y));
         }
         const x=a.x,y=a.y,footZ6=a.base,D=(x-camera.position.x)**2+(y+camera.position.z)**2+camera.position.y**2;
         if(D>(runtime.currentQuality==='low'?82:filmTier(runtime.currentQuality)?157:122)**2)continue;
@@ -517,8 +520,8 @@ export function createTraffic({
         runtime.contactShadowIM.setMatrixAt(1+a.id,runtime._csDummy.matrix);
         root.position.set(x,footZ6,-y);root.scale.setScalar(pedestrianContacts.scale(a));
         root.rotation.set(0,a.yaw,0);root.updateMatrix();
-        if(rain&&!a.rig)underCover++;
-        if(D>(runtime.currentQuality==='low'?32:52)**2&&!a.rig){
+        if(rain&&!a.rig&&!a.fear)underCover++;
+        if(D>(runtime.currentQuality==='low'?32:52)**2&&!a.rig&&!a.fear){
           const i=a.id,c=tops[i%tops.length];
           shape(suit,c,0,1.116,0,.218,.59,.147);
           shape(balls,hair[i%3],0,1.487,-.024,.12,.144,.123);

@@ -251,14 +251,11 @@ uniform float uMirMix5,uDark5,uLeaf6;
       const pos=[],col=[],attr=[];
       const palette=new Map([[M.terracotta,[.34,.058,.029]],[M.white,[.57,.55,.49]],[M.darkGranite,[.043,.04,.036]],[M.cream,[.43,.34,.25]],[M.glassBlue,[.042,.087,.14]],[M.glassWin,[.06,.10,.15]],[M.hedgeHolly,[.028,.09,.018]],[M.hedgeLoropetalum,[.13,.023,.061]],[M.redGranite,[.23,.03,.02]]]);
       function v(x,y,z,r,g,b,kind){pos.push(x,y,z);col.push(r,g,b);attr.push(kind)}
-      for(const o of batchedStaticGrp.children){
-        const m=o.material;
-        if(!o.isMesh||o.isInstancedMesh||m.transparent||!m.isMeshStandardMaterial||m===M.asphalt||m===M.plazaGranite||m===M.grass)continue;
-        const geo=o.geometry.attributes,p=geo.position.array,d=geo.color?.array;
+      function* reflect(geometry,m,start,end,indices=null){
+        if(m.transparent||!m.isMeshStandardMaterial||m===M.asphalt||m===M.plazaGranite||m===M.grass)return;
+        const geo=geometry.attributes,p=geo.position.array,d=m.vertexColors && geo.color?.array;
         const rgb=palette.get(m)||m.color.toArray(),kind=m===M.glassWin||m===M.glassBlue?1:0;
-        const indices = fullTriangleIndex(o.geometry);
-        const count = indices?.length ?? geo.position.count;
-        for (let t = 0; t < count; t += 3) {
+        for (let t = start; t < end; t += 3) {
           if (t % 768 === 0) yield;
           const i = 3 * (indices ? indices[t] : t);
           const j = 3 * (indices ? indices[t + 1] : t + 1);
@@ -269,6 +266,20 @@ uniform float uMirMix5,uDark5,uLeaf6;
           const area=(y*Z-z*Y)**2+(z*X-x*Z)**2+(x*Y-y*X)**2;
           if(area<(p[i]>529&&p[i]<553&&p[i+2]>48&&p[i+2]<65?.003:.28))continue;
           for (const q of [i,j,k]) v(p[q],p[q+1],p[q+2],d?d[q]:rgb[0],d?d[q+1]:rgb[1],d?d[q+2]:rgb[2],kind);
+        }
+      }
+      for(const o of batchedStaticGrp.children){
+        if(!o.isMesh||o.isInstancedMesh)continue;
+        const indices = fullTriangleIndex(o.geometry);
+        yield* reflect(o.geometry,o.material,0,indices?.length ?? o.geometry.attributes.position.count,indices);
+      }
+      // The original batch now has empty spans for the entire owner. Include
+      // the surviving surfaces and omit the falling panels from cached mirrors.
+      for (const {fracture} of runtime.structures.buildings.values()) {
+        if (!fracture) continue;
+        for (const p of fracture.pieces) {
+          if (p.broken) continue;
+          for (const {lo,hi,material} of p.spans) yield* reflect(fracture.mesh.geometry,material,lo/3,hi/3);
         }
       }
       // Trees and canopy outlines in the same pass, no per-tree draws.
@@ -321,10 +332,26 @@ uniform float uMirMix5,uDark5,uLeaf6;
         gl_FragColor=vec4(base,1.-smoothstep(95.,209.,d));
       }`});
       mat.extensions.derivatives=true;
-      const layer=new THREE.Mesh(geom,mat);layer.frustumCulled=false;mirrorScene.add(layer);
+      layer=new THREE.Mesh(geom,mat);layer.frustumCulled=false;mirrorScene.add(layer);
     }
-    let queued8=false;
+    let queued8=false, layer=null, revision=0;
+    function syncStructures(){
+      if (revision === runtime.structures.revision) return;
+      revision = runtime.structures.revision;
+      // A completed mirror proxy or a partially sliced build can both hold
+      // old triangles. Let the normal, time-sliced warmup repopulate it.
+      if (layer) {
+        layer.removeFromParent();
+        layer.geometry.dispose();
+        layer.material.dispose();
+        layer = null;
+      }
+      builder = null;
+      built = false;
+      faces = 0;
+    }
     function prepare(){
+      syncStructures();
       if(built)return;
       builder??=build();
       const start=performance.now();
@@ -342,6 +369,7 @@ uniform float uMirMix5,uDark5,uLeaf6;
       prepare,
       get stats(){return {faces,pass:uni.uMirMix5.value,extraCalls:uni.uMirMix5.value*(doubles.visible?2:1),shore:lakePts.length,built,buildSlices,maxBuildSliceMs}},
       render(cam){
+        syncStructures();
         const driver8=runtime.activeVehicle.userData.type==='sport'&&runtime.isMounted&&runtime.camMode===4&&!runtime.cinemaActive&&!runtime.loop727.onboard&&!runtime.activePhotoSpot;
         const h8=runtime.activeVehicle.rotation.y;
         uni.uCar8.value.set(runtime.activeVehicle.position.x,runtime.activeVehicle.position.z,-Math.sin(h8),-Math.cos(h8));

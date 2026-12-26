@@ -74,7 +74,7 @@ export function createOutdoorActivities(
 
   function canFish() {
     return (
-      runtime.camMode === 2 &&
+      runtime.camMode === 2 && !walking.armed &&
       !runtime.isMounted &&
       player.x >= 532 &&
       player.x <= 545.7 &&

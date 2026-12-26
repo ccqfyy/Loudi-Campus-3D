@@ -22,6 +22,7 @@ export function createPanels({ $id, modal, atlas, pressStart, inPause, drawMinim
     $id('action-toast').classList.remove('show');
     if (was === id || runtime.cinemaActive || inPause() || pressStart() || (runtime.job && id !== 'mobile-panel-toggle'))
       return;
+    runtime.weapons?.holster();
     runtime.panel = id;
     $id(id).setAttribute('aria-expanded', 'true');
     if (id === 'mobile-panel-toggle') rightPanelEl.classList.remove('mobile-collapsed');
