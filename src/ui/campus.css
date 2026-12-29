@@ -68,11 +68,6 @@
     background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: #fde68a;
   }
   .lm-toggle:hover { background: var(--accent-soft); border-color: var(--accent); }
-  .lm-chips {
-    display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-width: 224px;
-    max-height: 150px; overflow-y: auto; transition: max-height .22s ease, opacity .2s ease, margin-top .2s ease;
-  }
-  .lm-chips.collapsed { max-height: 0; margin-top: 0; opacity: 0; overflow: hidden; pointer-events: none; }
   .lm-chip {
     font-size: 10px; padding: 2px 6px; border-radius: 6px; cursor: pointer;
     background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.1); color: #e2e8f0;
@@ -527,7 +522,7 @@ body{background:#123637}
 #guide-search-wrap,body.force-mobile #guide-search-wrap{position:static!important;width:100%!important;display:block;opacity:1}
 #atlas{width:min(430px,calc(100vw - 32px))}
 #atlas-map #minimap-wrap{display:block!important;position:static;width:100%;height:auto;padding:0;box-shadow:none;cursor:crosshair;margin:12px 0 10px}
-#atlas-map #lm-toggle,#atlas-map #lm-chips{display:none}
+#atlas-map #lm-toggle{display:none}
 #atlas-map #minimap{width:100%;height:auto;max-height:31dvh}
 #atlas-places{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 #atlas-places .lm-chip{padding:6px 4px;text-align:center}
@@ -545,7 +540,7 @@ body{background:#123637}
 .direction{flex-shrink:0;background:#ffd285;color:#0f3f3a;height:35px;width:35px;display:grid;place-items:center;border-radius:50%}
 .direction svg{width:22px;height:22px}
 .destination{flex:1;line-height:1.65}.destination strong{color:#fff9ed;font-size:14px}
-#stop-hint{font-size:11px;color:#ccddd8}#stop-time{color:#ffde9e;font-variant-numeric:tabular-nums;font-weight:600}
+#stop-hint{font-size:11px;color:#ccddd8}
 .track{position:absolute;left:0;right:0;bottom:0;height:4px;background:#fff2}
 #meter{height:100%;background:#ffcd73;transition:width .25s}
 #return-view{bottom:90px;border-radius:20px;padding:11px 19px;font-size:13px}
@@ -600,7 +595,7 @@ body.on-job #minimap-wrap{pointer-events:none}
   #photo-drawer { width: min(355px, calc(100vw - 20px)); }
   #floating-nav { top: 100px; width: auto; padding: 0; }
 #delivery{top:calc(max(10px,env(safe-area-inset-top)) + 75px);left:10px;padding:9px 11px 12px;max-width:calc(100vw - 20px);width:278px;gap:9px}
-#stop-time{font-size:14px}.destination strong{font-size:13px}
+.destination strong{font-size:13px}
 #return-view{bottom:154px}
 #touch-pad,.t-act{background-color:#153a3bbf;backdrop-filter:blur(5px)}
 #t-reset-road{background:#133f40cc}#t-brake{background:#b13b2ce6}
@@ -726,15 +721,10 @@ body.on727 .hud,body.on727 #touch-pad,body.on727 #touch-actions,body.on727 #prom
 #ops727 button{border:1px solid #ffffff30;border-radius:8px;background:#ffffff0b;font-size:14px;padding:11px 2px}
 #ops727 #exit727{color:#193a33;background:var(--gold);font-weight:700}
 #ride727 button:hover{background:#ffffff1c}#ride727 #exit727:hover{background:#ffe5b2}
-#ghost-line{text-align:right;font-size:11px;color:#a3f4e6;line-height:1.6;white-space:nowrap}
-#ride-time{text-align:right}#delivery .destination strong{white-space:nowrap}#delivery .direction{min-width:28px}
-#paper .splits{padding:8px 0;border-block:1px dashed #a8b9ae;font-size:12px;line-height:1.8;margin:10px 0;font-variant-numeric:tabular-nums}
-#paper .splits div{display:grid;grid-template-columns:1fr 70px 65px;gap:3px}
-.splits span:not(:first-child){text-align:right}.splits .better{color:#007264;font-weight:bold}.splits .later{color:#b64732}
+#delivery .direction{min-width:28px}
 #floating-nav{max-width:min(360px,96vw)}#floating-nav .nb-meta{color:#bde9de;font-size:12px;line-height:1.55}#floating-nav:has(#nav-banner:not(.show)){display:none}
 #floating-nav .nb-close{font-size:20px;min-width:28px;padding:2px;color:#fff}
 #nb-title{font-size:14px}#nb-meta b{color:#ffda96}
-#ghost-toggle{display:none}.on-job #right-panel #ghost-toggle{display:block}
 @media(max-width:840px){
 #journeys button{font-size:12px}
 #top727{left:10px;right:10px;top:max(10px,env(safe-area-inset-top));gap:7px}
@@ -743,7 +733,7 @@ body.on727 .hud,body.on727 #touch-pad,body.on727 #touch-actions,body.on727 #prom
 #nav727{border-radius:12px}#nav727 button{width:37px;height:40px}
 #ticket727{padding:10px 8px 8px;bottom:max(12px,env(safe-area-inset-bottom))}
 #rail727 button{font-size:11px;padding-bottom:5px}#ops727{gap:5px}#ops727 button{font-size:13px;padding:10px 1px}
-#delivery{width:min(315px,95vw)}#delivery .destination strong{font-size:12px}#delivery .destination{min-width:0}
+#delivery{width:min(315px,95vw)}#delivery .destination strong{font-size:12px}
 #bus-choice{height:42px;font-size:12px}#bus-choice small{font-size:10.5px}
 #floating-nav{right:10px;max-width:calc(100vw - 20px)}
 }
@@ -773,21 +763,17 @@ body.on727 .hud,body.on727 #touch-pad,body.on727 #touch-actions,body.on727 #prom
 #journeys .spring-choice.active{color:#fff;background:#873b5a;border-color:#873b5a}
 #journeys:has(.spring-choice){flex-wrap:wrap;gap:4px}
 #journeys .spring-choice:focus-visible,#spring-act:focus-visible,#btn-drone-motion:focus-visible{outline:2px solid #ffd581;outline-offset:2px}
-#delivery.spring-run{flex-wrap:wrap;row-gap:5px;padding-bottom:14px}
-#delivery.spring-run .destination{flex:1;min-width:0}
-#delivery.spring-run .destination strong{white-space:normal;line-height:1.28}
-#delivery.spring-run #ride-time{display:none}
+#delivery{flex-wrap:wrap;row-gap:5px;padding-bottom:14px}
+#delivery .destination{min-width:0}
+#delivery .track{pointer-events:none}
+body.spring-posting #delivery .destination strong{line-height:1.28}
 #spring-act{width:100%;min-height:33px;border:1px solid #e1b4bc;border-radius:8px;background:#f7e0e5;color:#61253d;font:700 13px inherit;font-family:inherit;cursor:pointer}
-#delivery.spring-run .track{pointer-events:none}
 body.spring-posting #right-panel .s-btn:not([data-season=spring]){opacity:.42}
-@media(max-width:680px){#delivery.spring-run{max-width:min(94vw,300px);width:min(94vw,300px)}}
+@media(max-width:680px){body.spring-posting #delivery{max-width:min(94vw,300px);width:min(94vw,300px)}}
 #journeys .rain-choice{color:#245a79;background:#e2eff6;border-color:#9bb9c7;font-weight:800}
 #journeys .rain-choice.active{color:white;background:#27617d;border-color:#27617d}
-#delivery.rain-run{flex-wrap:wrap;row-gap:6px;padding-bottom:14px}
-#delivery.rain-run .destination{flex:1;min-width:0}
-#delivery.rain-run .destination strong{white-space:normal;line-height:1.32}
-#delivery.rain-run #ride-time{display:none}
-#delivery.rain-run .track{pointer-events:none}
+body.rain-posting #delivery{row-gap:6px}
+body.rain-posting #delivery .destination strong{line-height:1.32}
 #rain-actions{width:100%;display:flex;gap:6px}
 #rain-actions [hidden],#rain-actions[hidden],#rain-bus-note[hidden]{display:none!important}
 #rain-actions button{flex:1;min-width:0;min-height:36px;padding:6px 4px;border-radius:8px;border:1px solid #b4d8e6;background:#e0f1f5;color:#15475e;font:700 12px system-ui,sans-serif;cursor:pointer}
@@ -795,9 +781,9 @@ body.spring-posting #right-panel .s-btn:not([data-season=spring]){opacity:.42}
 #rain-actions button:focus-visible{outline:2px solid #ffd581;outline-offset:2px}
 #rain-bus-note{margin:0 0 7px;padding:6px 10px;border:1px solid #a7d4df5c;border-radius:7px;background:#12647b38;font-size:12px;line-height:1.4;color:#e0f6ff}
 body.rain-posting #weather-row .w-btn:not([data-weather=rain]){opacity:.4}
-body.rain-posting #ghost-toggle,body.rain-posting #day727{display:none!important}
+body.rain-posting #day727{display:none!important}
 body.rain-posting #paper .rain-ends{color:#245a79;border-bottom:1px dashed #a5cad5;padding-bottom:8px;margin-bottom:9px}
-@media(max-width:680px){#delivery.rain-run{max-width:min(94vw,306px);width:min(94vw,306px)}}
+@media(max-width:680px){body.rain-posting #delivery{max-width:min(94vw,306px);width:min(94vw,306px)}}
 #journeys .bag-choice{color:#395636;background:#e9f2de;border-color:#a4bd8e;font-weight:800}
 #journeys .bag-choice.active{color:white;background:#3d603f;border-color:#3d603f}
 #bag-home{margin:7px 0 4px;color:#27523e;border:1px solid #bbcbb2;border-radius:8px;padding:6px 8px;background:#f8faf2;font-size:12px}
@@ -812,11 +798,8 @@ body.rain-posting #paper .rain-ends{color:#245a79;border-bottom:1px dashed #a5ca
 .bag-import-row button{padding:4px 9px;border:1px solid #bed2b5;border-radius:5px;background:#e2eed9;color:#23472f;cursor:pointer}
 #bag-home-letters{margin:5px 0 2px;padding-left:19px;line-height:1.5}
 #bag-home-letters:empty,#bag-import-status:empty{display:none}
-#delivery.bag-run{flex-wrap:wrap;row-gap:5px;padding-bottom:14px;width:min(350px,94vw)}
-#delivery.bag-run .destination{flex:1;min-width:0}
-#delivery.bag-run .destination strong{white-space:normal;line-height:1.3}
-#delivery.bag-run #ride-time{display:none}
-#delivery.bag-run .track{pointer-events:none}
+body.bag-posting #delivery{width:min(350px,94vw)}
+body.bag-posting #delivery .destination strong{line-height:1.3}
 #bag-controls{width:100%;min-width:0}
 #bag-destinations{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 #bag-destinations button,#bag-deliver{min-height:33px;min-width:0;border:1px solid #abc69e80;border-radius:8px;background:#c8e2bb13;color:#f4ffe9;font:700 12px system-ui,sans-serif;cursor:pointer}
@@ -826,13 +809,12 @@ body.rain-posting #paper .rain-ends{color:#245a79;border-bottom:1px dashed #a5ca
 #bag-deliver{background:#ffebc4;color:#49381d;border-color:#fad68a;width:100%;margin-top:5px}
 #bag-storage-indicator{margin:4px 0 0;font-size:10px;color:#cce3c5;line-height:1.3}
 #bag-storage-indicator[data-manual=true]{color:#ffe1a8}
-body.bag-posting #ghost-toggle{display:none!important}
 .bag-paper{margin:8px 0;padding:9px 10px;border:1px solid #b7cbbb;border-left:4px solid #649477;border-radius:7px;background:#eff7ef}
 .bag-paper.tone-G{border-left-color:#aa7045;background:#fff3e5}
 .bag-paper.tone-H{border-left-color:#597ba0;background:#eef5fc}
 .bag-paper b{color:#244e37}
 .bag-paper input{width:125px;max-width:100%}
-@media(max-width:680px){#delivery.bag-run{max-width:min(94vw,310px);width:min(94vw,310px)}}
+@media(max-width:680px){body.bag-posting #delivery{max-width:min(94vw,310px);width:min(94vw,310px)}}
 #walk-pov-direct{position:fixed;left:16px;bottom:75px;z-index:24;max-width:46vw;padding:8px 11px;border:1px solid #d2ebdb70;border-radius:10px;background:#12332de6;color:#edf8f1;font:700 12px system-ui,sans-serif;cursor:pointer}
 #walk-pov-direct[hidden],body.drone-mode #walk-pov-direct,body.on727 #walk-pov-direct{display:none!important}
 #walk-pov-direct:focus-visible,#t-pov:focus-visible,#pov-btn:focus-visible{outline:2px solid #ffdf98;outline-offset:2px}

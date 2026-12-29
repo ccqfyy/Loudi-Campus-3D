@@ -1,5 +1,5 @@
 // Update text only when the displayed value changes. Gameplay queries (door
-// entry, collisions, timed deliveries) continue to run every simulation step.
+// entry, collisions, deliveries) continue to run every simulation step.
 export function createRideStatus(player, landmarks, buildings) {
   const title = document.getElementById('loc-title');
   const speed = document.getElementById('speed-val');

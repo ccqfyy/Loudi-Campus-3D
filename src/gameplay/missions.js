@@ -1,24 +1,19 @@
 import * as THREE from 'three';
 import { bagSites, validBag, decodeBag, encodeBag } from './mailbag.js';
+import { distanceTo, directionTo, nextWaypoint, readyToDeliver, setLeg } from './deliveryRoute.js';
 import { stopHorizontal } from '../core/state.js';
+import { distanceToSegment } from '../world/geometry.js';
 
 export function createMissions({
   scene, player, isMobileDevice, showActionToast, setWeather, awardStamp, exportPostcardPng,
   getGroundHeight, playBell, setSeason, setMode, snapCameraBehindPlayer, setIndoorViewpoint,
   updateInteriorHUD, teleportTo, hitsCollider, guide, $id, routeEl, pressStart, inPause, getLocal,
-  putLocal, bestKey, timeLabel, replay, refreshCover, release, paper, resume, home, startJourney,
+  putLocal, refreshCover, release, paper, resume, home, startJourney,
 }, runtime) {
-  const { runAStar, showDeliveryPath, clearNavRoute } = guide;
-  const splitBase=[
-    [276.8,-220],[276.8,-188],[277,-177,'南门入口'],[283,-174],[304,-172,'文化广场东侧'],
-    [320,-166],[338,-151],[346,-138],[348,-122,'东侧林荫道']
-
-  ];
-  // The spring letter uses the existing surveyed road, lake approach and bridge.
-  // Stage interactions are game fiction, not changes to the campus map.
+  const { runAStar, showPath, clearNavRoute } = guide;
   const springPoints=[
     [276.8,-220,'月塘街南门','letter'],
-    ...splitBase.slice(1).map(p=>p.slice(0,2)),
+    [276.8,-188],[277,-177],[283,-174],[304,-172],[320,-166],[338,-151],[346,-138],[348,-122],
     [348,-95],[352,-89],[360,-87],[391,-87],[505,-87],[516,-78],[518,-64],[518,-56],
     [524,-56,'学海湖西岸','park'],[531,-56],[536,-56],
     [541,-56,'学海湖 · 湖心亭','stamp'],[536,-56],[531,-56],
@@ -26,6 +21,7 @@ export function createMissions({
     [360,-87],[352,-87],[348,-76],[348,-24],[348,4],[350,10],
     [352,26,'新图书馆南入口','lobby'],[362,48,'新图书馆阅览大厅','deliver']
   ];
+  const springStops = springPoints.flatMap((point, i) => point[3] ? [i] : []);
   const springStages={
     letter:{title:'领一封信',tap:'领取春日信封',help:'带上未盖戳的信封，沿校内道路骑向学海湖。',range:3.1},
     park:{title:'停在西岸',tap:'停车，步行上栈桥',help:'先沿金线到西岸，再步行穿过栈桥。',range:1.65},
@@ -45,6 +41,7 @@ export function createMissions({
   const rainMarks={ride:{label:'雨铃邮戳',receipt:'骑行 · 雨铃邮戳',body:'“刚过文化广场，有人在雨里摇了一下铃。我没看清是谁，但知道信已经快到了。”'},
     bus:{label:'车窗邮戳',receipt:'727 · 车窗邮戳',body:'“一路上车窗都蒙着水汽。经过综合楼时，我在雾里画了一个月亮。南门见。”'}};
   const rainCollected={ride:getLocal('rain.mark.ride')==='1',bus:getLocal('rain.mark.bus')==='1'};
+  const rainCount = () => Number(rainCollected.ride) + Number(rainCollected.bus);
   let rainSceneBefore=null;
   const bagStorageKey='yuetang.ride.2.bag.v1';
   let bagCanSave=true,bagMemory=null;
@@ -67,7 +64,8 @@ export function createMissions({
   const bagCode = () => encodeBag(bagMemory);
   const bagStatus=()=>bagCanSave?'本地存档 · 重开同一份文件可续送。':'浏览器不能自动保存。关页前请记下进度码。';
   function drawBagHome(){
-    $id('bag-home').hidden=runtime.journey!=='bag';
+    $id('bag-home').hidden = runtime.journey !== 'bag';
+    if (runtime.journey !== 'bag') return;
     const code=bagCode();
     $id('bag-home-code-row').hidden=!code;$id('bag-home-code').value=code;
     $id('bag-save-home').textContent=bagStatus();
@@ -91,113 +89,149 @@ export function createMissions({
   };
   $id('bag-import-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$id('bag-import').click()}});
   $id('bag-home-code').onclick=e=>e.target.select();
-  const roads={
-    bag:{label:'校园邮袋',points:[],bag:true,brief:'领三封信，自选图书馆、体育馆、学海湖的投递顺序。'},
-    rainpost:{label:'雨天回信',points:[],rain:true,brief:'在新图书馆领信；自己骑，或搭游戏内 727 到南门。两种走法各有一枚邮戳。'},
-    springpost:{label:'春日邮差',points:springPoints,spring:true,brief:'从南门领信，步行至湖心亭盖章，再送到新图书馆。不计时。'}
+  const roads = {
+    bag: { bag: true, reset: '回上次交信点' },
+    rainpost: { rain: true, reset: '回本段起点' },
+    springpost: { spring: true, reset: '回上一步' },
   };
-  for(const r of Object.values(roads)){
-    r.total=0;r.stops=[];
-    r.points.forEach((a,i)=>{if(i){const p=r.points[i-1];r.total+=Math.hypot(a[0]-p[0],a[1]-p[1])}if(a[2])r.stops.push(i)});
+  const arrow = routeEl.querySelector('.direction svg');
+  const hint = $id('stop-hint');
+  const assist = $id('auto-turn');
+  const keyHint = isMobileDevice ? '' : '  [E]';
+  function setAssist(enabled) {
+    runtime.assists = enabled;
+    assist.textContent = '转向辅助 · ' + (enabled ? '开' : '关');
+  }
+  assist.onclick = () => setAssist(!runtime.assists);
+
+  function endJob() {
+    if (!runtime.job) return;
+    clearNavRoute();
+    runtime.job = null;
+    marker.visible = false;
+    routeEl.hidden = true;
+    for (const id of ['spring-act', 'rain-actions', 'rain-bus-note', 'bag-controls']) $id(id).hidden = true;
+    document.body.classList.remove('on-job', 'spring-posting', 'rain-posting', 'bag-posting');
+    for (const button of document.querySelectorAll('#weather-row .w-btn')) button.disabled = false;
+    $id('t-reset-road').textContent = $id('btn-reset-road').textContent = '回主路';
   }
 
-  function endJob(){
-    if(runtime.job)clearNavRoute();
-    replay.hide();runtime.job=null;routeEl.hidden=true;routeEl.classList.remove('spring-run');$id('spring-act').hidden=true;
-    routeEl.classList.remove('rain-run');
-    $id('rain-actions').hidden=$id('rain-bus-note').hidden=true;
-    routeEl.classList.remove('bag-run');$id('bag-controls').hidden=true;
-    document.body.classList.remove('on-job','spring-posting','rain-posting','bag-posting');marker.visible=false;
-    for(const b of document.querySelectorAll('#weather-row .w-btn'))b.disabled=false;
-    $id('t-reset-road').textContent='回主路';$id('btn-reset-road').textContent='回主路';
-  }
-
-  function startMission(r) {
+  function startMission() {
+    const r = roads[runtime.journey];
+    if (!r) return;
+    if (!marker) createMarker();
+    runtime.job = { r };
+    routeEl.hidden = false;
+    document.body.classList.add('on-job', r.bag ? 'bag-posting' : r.rain ? 'rain-posting' : 'spring-posting');
+    setAssist(true);
+    $id('t-reset-road').textContent = $id('btn-reset-road').textContent = r.reset;
     if (r.bag) return beginBag();
     if (r.rain) return beginRain();
-    runtime.job={r,idx:0,cursor:r.spring?0:1,start:0,penalty:0,paused:0,elapsed:0};
-    routeEl.hidden=false;document.body.classList.add('on-job');runtime.assists=true;
-    if(r.spring){
-      setSeason('spring');
-      routeEl.classList.add('spring-run');document.body.classList.add('spring-posting');
-      $id('auto-turn').textContent='转向辅助 · 开';
-      $id('t-reset-road').textContent=$id('btn-reset-road').textContent='回上一步';
-      showSpringStage();
-      return;
+    setSeason('spring');
+    runtime.job.idx = 0;
+    showSpringStage();
+  }
+
+  function stopForAction() {
+    release();
+    stopHorizontal(player);
+    player.vz = 0;
+  }
+
+  let marker, badge;
+  function createMarker() {
+    marker = new THREE.Group();
+    scene.add(marker);
+    const gold = new THREE.MeshBasicMaterial({ color: 0xffab31, toneMapped: false });
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(3.05, .085, 6, 56, Math.PI), gold);
+    const floor = new THREE.Mesh(new THREE.RingGeometry(2.82, 3.1, 48), gold);
+    floor.rotation.x = -Math.PI / 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const pen = canvas.getContext('2d');
+    for (const [radius, color] of [[120, '#ffbc53'], [105, '#114e47']]) {
+      pen.fillStyle = color;
+      pen.beginPath();
+      pen.arc(128, 128, radius, 0, Math.PI * 2);
+      pen.fill();
     }
-    replay.start();
-    $id('auto-turn').textContent='转向辅助 · 开';
-    $id('t-reset-road').textContent='回上一站 +3 秒';$id('btn-reset-road').textContent='回上一站';
-    showDeliveryPath(r.points.map(a => a.slice(0, 2)), .84);
-    nextMark();
-    rideProgress(performance.now());
+    pen.strokeStyle = '#fff5d9';
+    pen.lineWidth = 10;
+    pen.lineJoin = 'round';
+    pen.strokeRect(64, 84, 128, 88);
+    pen.beginPath();
+    pen.moveTo(64, 84);
+    pen.lineTo(128, 136);
+    pen.lineTo(192, 84);
+    pen.stroke();
+    const map = new THREE.CanvasTexture(canvas);
+    map.encoding = THREE.sRGBEncoding;
+    badge = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, toneMapped: false, depthWrite: false }));
+    marker.add(hoop, floor, badge);
   }
-  $id('auto-turn').onclick=()=>{runtime.assists=!runtime.assists;$id('auto-turn').textContent='转向辅助 · '+(runtime.assists?'开':'关')};
-  const marker=new THREE.Group();marker.visible=false;scene.add(marker);
-  const gold=new THREE.MeshBasicMaterial({color:0xffab31,toneMapped:false});
-  const hoop=new THREE.Mesh(new THREE.TorusGeometry(3.05,.085,6,56,Math.PI),gold);marker.add(hoop);
-  const floorMark=new THREE.Mesh(new THREE.RingGeometry(2.82,3.1,48),gold);floorMark.rotation.x=-Math.PI/2;marker.add(floorMark);
-  const postCanvas=document.createElement('canvas');postCanvas.width=postCanvas.height=256;
-  const pen=postCanvas.getContext('2d');pen.fillStyle='#ffbc53';pen.beginPath();pen.arc(128,128,120,0,Math.PI*2);pen.fill();
-  pen.fillStyle='#114e47';pen.beginPath();pen.arc(128,128,105,0,Math.PI*2);pen.fill();
-  pen.strokeStyle='#fff5d9';pen.lineWidth=10;pen.lineJoin='round';pen.strokeRect(64,84,128,88);
-  pen.beginPath();pen.moveTo(64,84);pen.lineTo(128,136);pen.lineTo(192,84);pen.stroke();
-  const badgeMap=new THREE.CanvasTexture(postCanvas);badgeMap.encoding=THREE.sRGBEncoding;
-  const badge=new THREE.Sprite(new THREE.SpriteMaterial({map:badgeMap,transparent:true,toneMapped:false,depthWrite:false}));
-  marker.add(badge);
-  function nextMark(){
-    const {r,idx}=runtime.job,i=r.stops[idx],dest=r.points[i],p=r.points[i-1];
-    marker.visible=true;marker.position.set(dest[0],.21,-dest[1]);marker.rotation.y=Math.atan2(p[0]-dest[0],dest[1]-p[1]);
-    $id('stop-label').textContent=(idx+1)+' / '+r.stops.length+' · '+dest[2];
-    $id('meter').style.width=(idx/r.stops.length*100)+'%';
-  }
-  function springStage(){
-    return springStages[runtime.job.r.points[runtime.job.r.stops[runtime.job.idx]][3]];
-  }
-  function springStop(){
-    return runtime.job.r.points[runtime.job.r.stops[runtime.job.idx]];
-  }
-  function springDistance(){
-    const [x,y]=springStop();
-    return Math.hypot(player.x-x,player.y-y);
-  }
-  function springReady(){
-    return springDistance()<=springStage().range&&(runtime.camMode===2||runtime.camMode===4)&&
-      (runtime.camMode!==4||Math.abs(player.speed)<1.7);
-  }
-  function showSpringStage(){
+
+  function showLeg(offset, opacity, visible = true) {
+    const { path, goal } = runtime.job;
     clearNavRoute();
-    const {r,idx}=runtime.job,i=r.stops[idx],dest=r.points[i],from=idx?r.stops[idx-1]:0;
-    const stage=springStage();
-    marker.visible=idx>0&&dest[3]!=='deliver';
-    marker.position.set(dest[0],.21+getGroundHeight(dest[0],dest[1]),-dest[1]);
-    const p=r.points[i-1];
-    if(p)marker.rotation.y=Math.atan2(p[0]-dest[0],dest[1]-p[1]);
-    $id('stop-label').textContent=(idx+1)+' / '+r.stops.length+' · '+stage.title;
-    $id('spring-act').textContent=(runtime.activeVehicle.userData.type==='sport'?stage.tap.replace('骑往','前往'):stage.tap)+(isMobileDevice?'':'  [E]');
-    $id('spring-act').hidden=true;
-    $id('meter').style.width=(idx/r.stops.length*100)+'%';
-    if(i>from&&dest[3]!=='deliver'){
-      showDeliveryPath(r.points.slice(from, i + 1).map(a => a.slice(0, 2)), .84);
+    marker.visible = visible && !!goal;
+    if (!marker.visible) return;
+    const [x, y] = goal;
+    const prev = path.at(-2);
+    marker.position.set(x, getGroundHeight(x, y) + offset, -y);
+    marker.rotation.y = prev ? Math.atan2(prev[0] - x, y - prev[1]) : 0;
+    if (path.length > 1) showPath(path, opacity);
+  }
+
+  function showStop(number, total, title) {
+    $id('stop-label').textContent = number + ' / ' + total + ' · ' + title;
+    $id('meter').style.width = ((number - 1) * 100 / total) + '%';
+  }
+
+  function showSpringStage() {
+    const job = runtime.job;
+    const to = springStops[job.idx], from = springStops[job.idx - 1] ?? 0;
+    job.stage = springPoints[to][3];
+    const stage = springStages[job.stage];
+    setLeg(job, springPoints.slice(from, to + 1).map(p => p.slice(0, 2)), stage.range);
+    showLeg(.21, .84, job.idx > 0 && job.stage !== 'deliver');
+    showStop(job.idx + 1, springStops.length, stage.title);
+    const motor = runtime.activeVehicle.userData.type === 'sport';
+    $id('spring-act').textContent = (motor ? stage.tap.replace('骑往', '前往') : stage.tap) + keyHint;
+    $id('spring-act').hidden = true;
+  }
+
+  function rideProgress(now) {
+    const job = runtime.job;
+    if (job.r.bag) return bagProgress(now);
+    const rain = job.r.rain;
+    const stage = rain ? rainStageMeta[job.stage] : springStages[job.stage];
+    const dist = distanceTo(player, job.goal);
+    const ready = readyToDeliver(runtime, dist);
+    const target = nextWaypoint(runtime);
+    arrow.style.transform = 'rotate(' + (dist < .2 ? 0 : -directionTo(player, target)) + 'rad)';
+    const motor = runtime.activeVehicle.userData.type === 'sport';
+    const mode = rain ? job.mode : runtime.camMode;
+    let message;
+    if (ready) {
+      message = motor && !rain ? stage.help.replaceAll('骑向','驶向').replaceAll('骑到','到达') : stage.help;
+    } else if (dist <= job.reach) {
+      message = rain ? '先停稳，再继续。' : isMobileDevice ? '停稳后可操作。' : '松开 W 或按空格停稳。';
+    } else {
+      const travel = mode === 2 ? '步行' : motor ? '驾车' : '骑行';
+      message = Math.ceil(dist) + ' 米 · ' + travel + ' · ' + (runtime.assists ? '沿金线' : '手动转向');
     }
+    if (hint.textContent !== message) hint.textContent = message;
+    $id(rain ? 'rain-actions' : 'spring-act').hidden = !ready;
+    const size = THREE.MathUtils.clamp(dist * .055, .75, 4.1);
+    badge.scale.setScalar(size);
+    badge.position.y = size * .5 + (rain ? 2.72 + .09 * Math.sin(now * .0031) : 2.65 + .1 * Math.sin(now * .0035));
   }
-  function springProgress(now){
-    const stage=springStage(),dist=springDistance(),ready=springReady(),motor=runtime.activeVehicle.userData.type==='sport';
-    const aim=routeTarget();
-    document.querySelector('.direction svg').style.transform='rotate('+((dist<.2?0:-directionTo(aim)))+'rad)';
-    let hint='';
-    if(ready)hint=motor?stage.help.replaceAll('骑向','驶向').replaceAll('骑到','到达'):stage.help;
-    else if(dist<=stage.range)hint=isMobileDevice?'停稳后可操作。':'松开 W 或按空格停稳。';
-    else hint=Math.ceil(dist)+' 米 · '+(runtime.camMode===2?'步行':motor?'驾车':'骑行')+' · '+(runtime.assists?'沿金线':'手动转向');
-    const h=$id('stop-hint');if(h.textContent!==hint)h.textContent=hint;
-    $id('spring-act').hidden=!ready;
-    const size=Math.max(.75,Math.min(4.1,dist*.055));
-    badge.scale.setScalar(size);badge.position.y=2.65+size*.5+.10*Math.sin(now*.0035);
-  }
+
   function springAction(){
-    if(!runtime.job?.r.spring||inPause()||runtime.panel||!springReady())return;
-    const dest=springStop(),action=dest[3];
-    release();stopHorizontal(player); player.vz = 0;
+    if(!runtime.job?.r.spring||inPause()||runtime.panel||!readyToDeliver(runtime))return;
+    const action=runtime.job.stage;
+    stopForAction();
     if(action==='letter')showActionToast('已领取信封 · 下一站：学海湖西岸',3500);
     if(action==='park'){
       // Park on shore. A compact car stays on the same approach; put the walker at the bridge centerline.
@@ -223,12 +257,15 @@ export function createMissions({
       ]);
       return;
     }
-    runtime.job.idx++;runtime.job.cursor=runtime.job.r.stops[runtime.job.idx-1]+1;showSpringStage();springProgress(performance.now());
+    runtime.job.idx++;
+    showSpringStage();
+    rideProgress(performance.now());
   }
   $id('spring-act').onclick=springAction;
   function rewindSpring(){
-    const {r,idx}=runtime.job,k=idx?r.stops[idx-1]:0,a=r.points[k],b=r.points[k+1];
-    runtime.job.cursor=idx?k+1:0;release();
+    const k = springStops[runtime.job.idx - 1] ?? 0;
+    const a = springPoints[k], b = springPoints[k + 1];
+    release();
     if(a[3]==='lobby')setIndoorViewpoint(362,48,0);
     else{
       const walk=a[3]==='park'||a[3]==='stamp';
@@ -236,7 +273,7 @@ export function createMissions({
       if(walk)setIndoorViewpoint(a[0],a[1],yaw);
       else{teleportTo({x:a[0],y:a[1],yaw,name:a[2]},true);setMode(4);}
     }
-    player.vz=0;showSpringStage();springProgress(performance.now());showActionToast('已回到上一步，已完成的邮路保留');
+    player.vz=0;showSpringStage();rideProgress(performance.now());showActionToast('已回到上一步，已完成的邮路保留');
   }
   function restoreRainScene(){
     if(!rainSceneBefore)return;
@@ -261,73 +298,28 @@ export function createMissions({
   function beginRain(){
     rainSceneBefore={weather:runtime.currentWeather,hour:runtime.currentHour};
     runtime.currentHour=12;$id('time-slider').value=12;setWeather('rain');
-    document.body.classList.add('on-job','rain-posting');
-    for(const b of document.querySelectorAll('#weather-row .w-btn'))b.disabled=b.dataset.weather!=='rain';
-    routeEl.hidden=false;routeEl.classList.add('rain-run');runtime.assists=true;
-    $id('auto-turn').textContent='转向辅助 · 开';
-    $id('t-reset-road').textContent=$id('btn-reset-road').textContent='回本段起点';
-    runtime.job={r:roads.rainpost,rain:{branch:null,stage:'pickup',path:[rainBook],index:0,mode:2,board:rainLibraryStop,station:''}};
-    rainPose(rainBook,null,2);showRainStage();
+    for (const b of document.querySelectorAll('#weather-row .w-btn')) b.disabled = b.dataset.weather !== 'rain';
+    runtime.job.branch = null;
+    rainPose(rainBook, null, 2);
+    rainLeg('pickup', [rainBook], 2, rainLibraryStop);
   }
-  function rainLeg(stage,path,mode,board){
-    const d=runtime.job.rain;Object.assign(d,{stage,path,index:path.length>1?1:0,mode,board:board??d.board});
-    showRainStage();
-  }
-  function showRainStage(){
-    const d=runtime.job.rain,m=rainStageMeta[d.stage];
-    routeEl.hidden=false;
-    clearNavRoute();
-    const goal=d.path[d.path.length-1],prev=d.path.at(-2);
-    marker.visible=d.stage!=='pickup';
-    marker.position.set(goal[0],getGroundHeight(...goal)+.18,-goal[1]);
-    marker.rotation.y=prev?Math.atan2(prev[0]-goal[0],goal[1]-prev[1]):0;
-    $id('stop-label').textContent=m.n+' / 3 · '+(d.stage==='reboard'?d.station+' · 回到车上':m.title);
-    $id('meter').style.width=((m.n-1)*100/3)+'%';
-    if(d.path.length>1){
-      showDeliveryPath(d.path, .86);
-    }
-    rainProgress(performance.now());
-  }
-  function rainRange(d){
-    const [x,y]=d.path.at(-1);return Math.hypot(player.x-x,player.y-y);
-  }
-  function rainReady(d,dist=rainRange(d)){
-    return dist<=rainStageMeta[d.stage].reach&&(runtime.camMode!==4||Math.abs(player.speed)<1.7);
-  }
-  function rainTarget(d){
-    const lead=runtime.camMode===2?1.2:Math.max(3,Math.abs(player.speed)*.63);
-    let a=d.path[d.index];
-    while(d.index<d.path.length-1&&Math.hypot(player.x-a[0],player.y-a[1])<lead)a=d.path[++d.index];
-    return a;
-  }
-  function rainSteer(fwd,turn,brake){
-    const d=runtime.job.rain;
-    if(runtime.loop727.onboard||d.stage==='pickup'||d.stage==='reboard'||!runtime.assists||Math.abs(turn)>.28||brake)return [fwd,turn,brake];
-    if(runtime.camMode===4&&rainRange(d)<rainStageMeta[d.stage].reach&&fwd>=0)return [0,0,true];
-    if(fwd<=.05)return [fwd,turn,brake];
-    const a=rainTarget(d),delta=directionTo(a),dist=Math.hypot(player.x-a[0],player.y-a[1]);
-    if(runtime.camMode===2)return [Math.abs(delta)>.65||rainReady(d)?0:fwd,THREE.MathUtils.clamp(delta*2.3,-1,1),brake];
-    const desired=Math.abs(delta)>.58?3:(dist<9?4.05:9.1);
-    const speed=Math.max(0,player.speed);
-    return [speed>desired+.4?0:fwd,THREE.MathUtils.clamp(delta*2.45,-1,1),speed>desired+1];
-  }
-  function rainProgress(now){
-    const d=runtime.job.rain,m=rainStageMeta[d.stage],dist=rainRange(d),ready=rainReady(d,dist);
-    const aim=rainTarget(d);
-    document.querySelector('.direction svg').style.transform='rotate('+(dist<.2?0:-directionTo(aim))+'rad)';
-    const hint=ready?m.help:dist<=m.reach?'先停稳，再继续。':
-      Math.ceil(dist)+' 米 · '+(d.mode===2?'步行':runtime.activeVehicle.userData.type==='sport'?'驾车':'骑行')+' · '+(runtime.assists?'沿金线':'手动转向');
-    const h=$id('stop-hint');if(h.textContent!==hint)h.textContent=hint;
-    $id('rain-actions').hidden=!ready;
-    const picking=d.stage==='pickup';$id('rain-bike').hidden=$id('rain-bus').hidden=!picking;
-    const a=$id('rain-act');a.hidden=picking;
-    const lbl=picking?'':m.action+(isMobileDevice?'':'  [E]');if(a.textContent!==lbl)a.textContent=lbl;
-    const size=Math.max(.75,Math.min(4.1,dist*.055));
-    badge.scale.setScalar(size);badge.position.y=2.72+size*.5+.09*Math.sin(now*.0031);
+
+  function rainLeg(stage, path, mode, board = runtime.job.board) {
+    const job = runtime.job, meta = rainStageMeta[stage];
+    Object.assign(job, { stage, mode, board });
+    setLeg(job, path, meta.reach);
+    const picking = stage === 'pickup';
+    routeEl.hidden = false;
+    showLeg(.18, .86, !picking);
+    showStop(meta.n, 3, stage === 'reboard' ? job.station + ' · 回到车上' : meta.title);
+    $id('rain-bike').hidden = $id('rain-bus').hidden = !picking;
+    $id('rain-act').hidden = picking;
+    $id('rain-act').textContent = picking ? '' : meta.action + keyHint;
+    rideProgress(performance.now());
   }
   function chooseRain(branch){
-    if(!runtime.job?.r.rain||runtime.job.rain.stage!=='pickup'||inPause()||runtime.panel||!rainReady(runtime.job.rain))return;
-    const d=runtime.job.rain;d.branch=branch;
+    if(!runtime.job?.r.rain||runtime.job.stage!=='pickup'||inPause()||runtime.panel||!readyToDeliver(runtime))return;
+    const d=runtime.job;d.branch=branch;
     if(branch==='ride'){
       rainPose(rainRoadRide[0],rainRoadRide[1],4);
       rainLeg('square',rainRoadRide,4);
@@ -341,9 +333,9 @@ export function createMissions({
     }
   }
   function rainDo(){
-    if(!runtime.job?.r.rain||inPause()||runtime.panel||runtime.loop727.onboard||!rainReady(runtime.job.rain))return;
-    const d=runtime.job.rain;
-    release();stopHorizontal(player); player.vz = 0;
+    if(!runtime.job?.r.rain||inPause()||runtime.panel||runtime.loop727.onboard||!readyToDeliver(runtime))return;
+    const d=runtime.job;
+    stopForAction();
     if(d.stage==='square'){
       if(runtime.ambientOn)playBell(runtime.activeVehicle.userData.type);
       rainLeg('deliver',rainRoadGate,4);
@@ -357,7 +349,7 @@ export function createMissions({
       if(!mark)return;
       rainCollected[kind]=true;putLocal('rain.mark.'+kind,'1');
       runtime.lastReceipt=mark.receipt;endJob();
-      const total=Number(rainCollected.ride)+Number(rainCollected.bus);
+      const total = rainCount();
       paper('月塘来信  /  雨天回信','南门收到回信了。','<div class="rain-ends"><b>'+mark.label+'已收集</b> · 雨天邮戳 '+total+'/2</div>'+
         mark.body+'\n\n'+(total===2?'这两条走法的邮戳都找齐了。':'换一种走法，再收另一枚雨天邮戳。')+
         (runtime.storageOK?'':'\n浏览器未保存进度，仍可下载这次的明信片。'),[
@@ -373,7 +365,7 @@ export function createMissions({
       const path=[[x,y],[276.8,-214],rainMailbox];rainPose(path[0],path[1],2);
       rainLeg('deliver',path,2);showActionToast('在南门正确下车 · 剩下一小段步行',3400);
     }else{
-      runtime.job.rain.station=st.name;
+      runtime.job.station=st.name;
       const path=[[x,y]];rainPose(path[0],null,2);
       rainLeg('reboard',path,2,index);showActionToast('这是'+st.name+'，回信还在 · 可从本站重新上车',4300);
     }
@@ -383,107 +375,75 @@ export function createMissions({
   $id('rain-act').onclick=rainDo;
   function beginBag(){
     if(!bagMemory||bagMemory.done.length===3)bagMemory={v:1,done:[],target:null};
-    runtime.job={r:roads.bag,bag:{path:[],index:0,nextPlan:0,routeError:false,uiKey:''}};
-    routeEl.hidden=false;routeEl.classList.add('bag-run');
-    document.body.classList.add('on-job','bag-posting');$id('bag-controls').hidden=false;
-    runtime.assists=true;
-    $id('auto-turn').textContent='转向辅助 · 开';
-    $id('t-reset-road').textContent=$id('btn-reset-road').textContent='回上次交信点';
+    $id('bag-controls').hidden = false;
     const previous=bagSites[bagMemory.done.at(-1)];
     if(previous)bagRestorePose();
     else bagPlan();
     saveBag();bagProgress(performance.now());
     if(previous)showActionToast('已从'+previous.name+'继续这袋信 · 已送 '+bagMemory.done.length+'/3',3100);
   }
-  function bagRestorePose(){
-    const p=bagSites[bagMemory.done.at(-1)]?.p??[276.8,-220];
-    let next;
-    if(bagMemory.target)next=runAStar(...p,...bagSites[bagMemory.target].p).find(a=>Math.hypot(a[0]-p[0],a[1]-p[1])>2);
-    const yaw=next?Math.atan2(p[0]-next[0],next[1]-p[1]):0;
-    teleportTo({x:p[0],y:p[1],yaw,name:bagSites[bagMemory.done.at(-1)]?.name??'月塘街南门'},true);
-    setMode(4);snapCameraBehindPlayer();bagPlan();
+  function bagRestorePose() {
+    const previous = bagSites[bagMemory.done.at(-1)];
+    const [x, y] = previous?.p ?? [276.8, -220];
+    const goal = bagSites[bagMemory.target]?.p;
+    const path = goal ? runAStar(x, y, ...goal) : [];
+    const next = path.find(([u, v]) => Math.hypot(u - x, v - y) > 2);
+    const yaw = next ? Math.atan2(x - next[0], next[1] - y) : 0;
+    teleportTo({ x, y, yaw, name: previous?.name ?? '月塘街南门' }, true);
+    setMode(4);
+    snapCameraBehindPlayer();
+    // Teleportation can redirect a blocked checkpoint to the nearest road.
+    bagPlan(player.x === x && player.y === y ? path : undefined);
   }
-  function bagPlan(){
-    const d=runtime.job.bag,goal=bagSites[bagMemory.target];
-    clearNavRoute();marker.visible=!!goal;
-    d.path=[];d.index=0;d.routeError=false;d.nextPlan=performance.now()+1700;
-    if(!goal)return;
-    const p=goal.p,raw=runAStar(player.x,player.y,...p);
-    d.path=raw.filter((a,i)=>!i||Math.hypot(a[0]-raw[i-1][0],a[1]-raw[i-1][1])>.12);
-    d.index=d.path.length>1?1:0;
-    d.routeError=d.path.length<2&&Math.hypot(player.x-p[0],player.y-p[1])>3.8;
-    const prev=d.path.at(-2);
-    marker.position.set(p[0],getGroundHeight(...p)+.2,-p[1]);
-    marker.rotation.y=prev?Math.atan2(prev[0]-p[0],p[1]-prev[1]):0;
-    if(d.path.length>1){
-      showDeliveryPath(d.path, .87);
+  function bagPlan(raw) {
+    const job = runtime.job, goal = bagSites[bagMemory.target]?.p;
+    raw ??= goal ? runAStar(player.x, player.y, ...goal) : [];
+    const path = raw.filter((a,i) => !i || Math.hypot(a[0]-raw[i-1][0], a[1]-raw[i-1][1]) > .12);
+    setLeg(job, path, 3.8, goal);
+    job.routeError = !!goal && path.length < 2 && distanceTo(player, goal) > job.reach;
+    job.nextPlan = performance.now() + 1700;
+    showLeg(.2, .87);
+    updateBagDestinations();
+  }
+  function updateBagDestinations() {
+    const { done, target } = bagMemory;
+    for (const button of document.querySelectorAll('#bag-destinations button')) {
+      const id = button.dataset.bag, site = bagSites[id];
+      const delivered = done.includes(id), selected = id === target;
+      button.dataset.done = String(delivered);
+      button.setAttribute('aria-pressed', String(selected));
+      button.textContent = (delivered ? '✓ ' : selected ? '● ' : '○ ') + site.short;
+      button.setAttribute('aria-label', site.name + (delivered ? ' · 已送达，读回信' : selected ? ' · 当前目标' : ' · 待投递'));
+    }
+    const title = target ? '去' + bagSites[target].name : '选下一封要送的信';
+    $id('stop-label').textContent = done.length + ' / 3 封 · ' + title;
+    $id('meter').style.width = (done.length * 100 / 3) + '%';
+    if (!target) {
+      $id('bag-deliver').hidden = true;
+      hint.textContent = '绿色为当前目标，打勾的可以重读回信。';
+      arrow.style.transform = '';
     }
   }
-  function bagAim(){
-    const d=runtime.job.bag,p=d.path;
-    if(!p.length)return null;
-    let a=p[d.index];
-    // Follow intermediate waypoints closely enough to respect narrow paths.
-    const lead=Math.max(1.7,Math.min(3.8,Math.abs(player.speed)*.51));
-    while(d.index<p.length-1&&Math.hypot(a[0]-player.x,a[1]-player.y)<lead)a=p[++d.index];
-    return a;
-  }
-  function bagReady(){
-    const p=bagSites[bagMemory.target]?.p;
-    return !!p&&Math.hypot(player.x-p[0],player.y-p[1])<3.8&&(runtime.camMode!==4||Math.abs(player.speed)<1.8);
-  }
-  function bagSteer(fwd,turn,brake,dt){
-    if(!runtime.assists||!bagMemory.target||Math.abs(turn)>.28||brake)return [fwd,turn,brake];
-    const p=bagSites[bagMemory.target].p,gap=Math.hypot(player.x-p[0],player.y-p[1]);
-    if(gap<3.8&&fwd>=0)return [0,0,true];
-    if(fwd<=.05)return [fwd,turn,brake];
-    const a=bagAim();
-    if(!a||runtime.job.bag.routeError)return [fwd,turn,brake];
-    const delta=directionTo(a),angle=Math.abs(delta),d=Math.hypot(player.x-a[0],player.y-a[1]);
-    const speed=Math.abs(player.speed);
-    if(angle>1.02&&speed<1.4){
-      // Low-speed shuffle to face a newly selected route, only while holding forward.
-      player.yaw+=Math.sign(delta)*Math.min(angle,2.25*dt);
-      return [0,0,true];
-    }
-    const desired=angle>.55?3.0:gap<9?3.8:d<8?4.8:8.8;
-    return [speed>desired+.4?0:fwd,THREE.MathUtils.clamp(delta*2.35,-1,1),speed>desired+1.05];
-  }
-  function bagProgress(now){
-    const d=runtime.job.bag,v=bagSites[bagMemory.target],done=bagMemory.done.length;
-    const key=bagMemory.done.join('')+'/'+bagMemory.target;
-    if(d.uiKey!==key){
-      d.uiKey=key;
-      for(const b of document.querySelectorAll('#bag-destinations button')){
-        const id=b.dataset.bag,isDone=bagMemory.done.includes(id);
-        b.dataset.done=String(isDone);b.setAttribute('aria-pressed',String(id===bagMemory.target));
-        b.textContent=(isDone?'✓ ':id===bagMemory.target?'● ':'○ ')+bagSites[id].short;
-        b.setAttribute('aria-label',bagSites[id].name+(isDone?' · 已送达，读回信':id===bagMemory.target?' · 当前目标':' · 待投递'));
+  function bagProgress(now) {
+    const d = runtime.job, v = bagSites[bagMemory.target];
+    if (!v) return;
+    const gap = distanceTo(player, d.goal);
+    const ready = readyToDeliver(runtime, gap);
+    $id('bag-deliver').hidden = !ready;
+    let a = nextWaypoint(runtime);
+    if (a && now >= d.nextPlan && !ready) {
+      const prev = d.path[d.index - 1] ?? a;
+      if (distanceToSegment(player.x, player.y, ...prev, ...a) > 16) {
+        bagPlan();
+        a = nextWaypoint(runtime);
       }
-      $id('stop-label').textContent=done+' / 3 封 · '+(v?'去'+v.name:'选下一封要送的信');
-      $id('meter').style.width=(done*100/3)+'%';
     }
-    const ready=bagReady();
-    $id('bag-deliver').hidden=!ready;
-    const hint=$id('stop-hint');
-    if(!v){
-      hint.textContent='绿色为当前目标，打勾的可以重读回信。';
-      document.querySelector('.direction svg').style.transform='';
-      return;
-    }
-    let a=bagAim(),gap=Math.hypot(player.x-v.p[0],player.y-v.p[1]);
-    if(a&&now>=d.nextPlan&&!ready){
-      const prev=d.path[Math.max(0,d.index-1)],x=a[0]-prev[0],y=a[1]-prev[1],n=x*x+y*y||1;
-      const t=THREE.MathUtils.clamp(((player.x-prev[0])*x+(player.y-prev[1])*y)/n,0,1);
-      if(Math.hypot(player.x-prev[0]-t*x,player.y-prev[1]-t*y)>16){bagPlan();a=bagAim();}
-    }
-    let rem=a?Math.hypot(player.x-a[0],player.y-a[1]):gap;
-    for(let i=d.index+1;i<d.path.length;i++)rem+=Math.hypot(d.path[i][0]-d.path[i-1][0],d.path[i][1]-d.path[i-1][1]);
+    const rem = a ? distanceTo(player, a) + d.remaining[d.index] : gap;
     const msg=ready?'已到收件点 · '+v.recipient:
-      gap<3.8?'先停稳，再交信。':d.routeError?'当前没有可通行的指路；回到路面后重选，或回上次交信点。':
+      gap<d.reach?'先停稳，再交信。':d.routeError?'当前没有可通行的指路；回到路面后重选，或回上次交信点。':
       '沿路约 '+Math.max(1,Math.ceil(rem))+' 米 · '+(runtime.assists?'辅助转向':'手动转向');
     if(hint.textContent!==msg)hint.textContent=msg;
-    document.querySelector('.direction svg').style.transform=!a||ready?'':'rotate('+(-directionTo(a))+'rad)';
+    arrow.style.transform = !a || ready ? '' : 'rotate(' + (-directionTo(player, a)) + 'rad)';
     const size=Math.max(.85,Math.min(4.4,gap*.05));badge.scale.setScalar(size);badge.position.y=3+size*.4+.11*Math.sin(now*.003);
   }
   function bagLetter(id){
@@ -515,10 +475,10 @@ export function createMissions({
     bagMemory.target=id;saveBag();bagPlan();bagProgress(performance.now());
   }
   function bagDeliver(){
-    if(!runtime.job?.r.bag||inPause()||runtime.panel||!bagReady())return;
+    if(!runtime.job?.r.bag||inPause()||runtime.panel||!readyToDeliver(runtime))return;
     const id=bagMemory.target,v=bagSites[id];
     bagMemory.done.push(id);bagMemory.target=null;
-    release();stopHorizontal(player); player.vz = 0;
+    stopForAction();
     saveBag();
     if(bagMemory.done.length===3){endJob();bagReview();return;}
     bagPlan();bagProgress(performance.now());
@@ -527,94 +487,42 @@ export function createMissions({
     bagPauseCopy();
   }
   document.querySelectorAll('#bag-destinations button').forEach(b=>b.onclick=()=>bagSelect(b.dataset.bag));
-  $id('bag-deliver').textContent=isMobileDevice?'交出这封信':'交出这封信  [E]';
+  $id('bag-deliver').textContent='交出这封信' + keyHint;
   $id('bag-deliver').onclick=bagDeliver;
-  function rewindJob(){
-    if(!runtime.job)return;
-    if(runtime.job.r.bag){bagRestorePose();showActionToast('回到上次交信点 · 已送的信保留');return;}
-    if(runtime.job.r.rain){
-      const d=runtime.job.rain;d.index=d.path.length>1?1:0;
-      rainPose(d.path[0],d.path[1],d.mode);showRainStage();showActionToast('已回本段起点 · 信封和走法保留');
-      return;
+  function rewindJob() {
+    const job = runtime.job;
+    if (!job) return;
+    if (job.r.bag) {
+      bagRestorePose();
+      showActionToast('回到上次交信点 · 已送的信保留');
+    } else if (job.r.rain) {
+      rainPose(job.path[0], job.path[1], job.mode);
+      rainLeg(job.stage, job.path, job.mode);
+      showActionToast('已回本段起点 · 信封和走法保留');
+    } else {
+      rewindSpring();
     }
-    if(runtime.job.r.spring){rewindSpring();return;}
-    const {r,idx}=runtime.job,k=idx?r.stops[idx-1]:0,a=r.points[k],b=r.points[k+1];
-    if(runtime.job.start){replay.record(true);runtime.job.penalty+=3000}
-    runtime.job.cursor=k+1;
-    teleportTo({x:a[0],y:a[1],yaw:Math.atan2(a[0]-b[0],b[1]-a[1]),name:a[2]||'南门入口'},true);
-    player.steer=player.lean=0;
-    showActionToast(runtime.job.start?'已返回上一站，用时增加 3 秒':'已回到起点');
   }
-  function routeTarget(){
-    const {r,idx}=runtime.job,i=r.stops[idx];
-    let a=r.points[runtime.job.cursor];
-    const dist=a=>Math.hypot(a[0]-player.x,a[1]-player.y);
-    const lead=runtime.job.r.spring?(runtime.camMode===2?1.15:Math.max(3,Math.abs(player.speed)*.63)):Math.max(4.6,Math.abs(player.speed)*.89);
-    while(runtime.job.cursor<i&&dist(a)<lead)a=r.points[++runtime.job.cursor];
-    return a;
-  }
-  function directionTo(dest){
-    const diff=Math.atan2(player.x-dest[0],dest[1]-player.y)-player.yaw;
-    return Math.atan2(Math.sin(diff),Math.cos(diff));
-  }
-  function steerJob(fwd,turn,brake,dt){
-    if(runtime.job?.r.bag)return bagSteer(fwd,turn,brake,dt);
-    if(runtime.job?.r.rain)return rainSteer(fwd,turn,brake);
-    if(runtime.job?.r.spring&&runtime.camMode===4&&springDistance()<springStage().range&&fwd>=0&&
-       Math.abs(turn)<.28&&runtime.assists)return [0,0,true];
-    if(!runtime.job||!runtime.assists||fwd<=.05||Math.abs(turn)>.28||brake)return [fwd,turn,brake];
-    const a=routeTarget(),delta=directionTo(a),d=Math.hypot(player.x-a[0],player.y-a[1]);
-    if(runtime.job.r.spring){
-      if(runtime.camMode===2)return [Math.abs(delta)>.65||springReady()?0:fwd,THREE.MathUtils.clamp(delta*2.3,-1,1),brake];
-      const desired=Math.abs(delta)>.58?3:(d<9?4.1:10);
-      const speed=Math.max(0,player.speed);
-      return [speed>desired+.4?0:fwd,THREE.MathUtils.clamp(delta*2.45,-1,1),speed>desired+1];
-    }
-    const near=runtime.job.cursor<runtime.job.r.points.length-1 && d<21;
-    const slow=Math.abs(delta)>.46?4.5:(near?7.7:15);
-    const speed=Math.max(player.speed,0);
-    if(speed>slow+.5)fwd=0;
-    return [fwd,THREE.MathUtils.clamp(delta*2.25,-1,1),speed>slow+2.5];
-  }
-  function rideProgress(now){
-    if(!runtime.job)return;
-    if(runtime.job.r.bag){bagProgress(now);return;}
-    if(runtime.job.r.rain){rainProgress(now);return;}
-    if(runtime.job.r.spring){springProgress(now);return;}
-    const {r,idx}=runtime.job,stop=r.stops[idx],dest=r.points[stop];
-    if(!runtime.job.start&&Math.hypot(player.x-276.8,player.y+220)>.08)runtime.job.start=now;
-    runtime.job.elapsed=runtime.job.start?Math.max(0,now-runtime.job.start+runtime.job.penalty):0;
-    replay.tick(now);
-    const dist=Math.hypot(dest[0]-player.x,dest[1]-player.y);
-    if(dist<(stop===r.points.length-1?5.4:7.75)&&runtime.job.start){
-      replay.split();runtime.job.idx++;runtime.job.cursor=stop+1;
-      if(runtime.job.idx===r.stops.length){finishRide();return}
-      if(runtime.ambientOn)playBell(runtime.activeVehicle.userData.type);
-      nextMark();return;
-    }
-    const t=routeTarget();
-    document.querySelector('.direction svg').style.transform='rotate('+(-directionTo(t))+'rad)';
-    $id('stop-hint').textContent=runtime.job.start?Math.ceil(dist)+' 米 · '+(runtime.assists?'辅助转向':'手动转向'):(isMobileDevice?'推住摇杆向前出发':'按住 W 出发')+' · 起步计时';
-    $id('stop-time').textContent=timeLabel(runtime.job.elapsed);
-    const size=Math.max(1.12,Math.min(6,dist*.052));
-    badge.scale.setScalar(size);badge.position.y=3.87+size*.45+.16*Math.sin(now*.0035);
-  }
-  function finishRide(){
-    const {elapsed,r}=runtime.job, key='best.'+bestKey(),old=+getLocal(key),record=!old||elapsed<old;
-    if(record)putLocal(key,Math.round(elapsed));
-    const splitSheet=replay.save();
-    runtime.lastReceipt=r.label+'   /   '+timeLabel(elapsed);
-    stopHorizontal(player);
-    endJob();
-    const result='<b>'+timeLabel(elapsed)+'</b>　'+(record?(old?'刷新纪录':'首次送达'):'最佳 '+timeLabel(old))+'　·　'+Math.round(r.total)+' 米';
-    paper('投递完成  /  '+r.label,r.title,result+splitSheet+r.letter+(runtime.storageOK?'':'\n当前浏览器无法保存纪录。'),[
-      ['继续自由漫游',resume],['保存投递明信片',()=>{exportPostcardPng()}],[runtime.storageOK?'挑战纪录影子':'再骑一次',startJourney],['返回首页',home]
-    ]);
+
+  function stats() {
+    const job = runtime.job;
+    const waypoint = job?.path?.[job.index]?.slice() ?? null;
+    return {
+      springStage: job?.r.spring ? job.stage : null,
+      springTarget: job?.r.spring ? waypoint : null,
+      rainStage: job?.r.rain ? job.stage : null,
+      rainBranch: job?.r.rain ? job.branch : null,
+      rainTarget: job?.r.rain ? waypoint : null,
+      bagOrder: job?.r.bag ? [...bagMemory.done] : null,
+      bagCurrent: job?.r.bag ? bagMemory.target : null,
+      bagWaypoint: job?.r.bag ? waypoint : null,
+    };
   }
 
   return {
-    roads, rainCollected, startMission, endJob, rewindJob, steerJob, rideProgress,
-    springStop, springAction, restoreRainScene, rainDo, leaveRainBus, drawBagHome, bagReview, bagDeliver,
+    startMission, endJob, rewindJob, rideProgress, stats,
+    springAction, restoreRainScene, rainDo, leaveRainBus, drawBagHome, bagReview, bagDeliver,
+    get rainCount() { return rainCount(); },
     get springCollected() { return springCollected; },
     get bagCanSave() { return bagCanSave; },
     get bagMemory() { return bagMemory; },

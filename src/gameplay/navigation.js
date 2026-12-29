@@ -251,7 +251,7 @@ export function createNavigation({
     document.getElementById("nav-banner").classList.remove("show");
   }
 
-  function buildGlowingRibbon(pts) {
+  function showPath(pts, opacity) {
     // Keep ribbon centre exactly on the validated segments. Linear subdivision also
     // follows the height of the teaching building's upper terrace and steps.
     let totalLen=0;
@@ -293,12 +293,14 @@ export function createNavigation({
     geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     const mat = new THREE.MeshBasicMaterial({
-      map: navFlowTex, transparent: true, opacity: 0.94,
-      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+      map: navFlowTex, transparent: true, opacity,
+      side: THREE.DoubleSide, depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 12;
-    return { mesh, totalLen };
+    runtime.activeNavPath = pts;
+    navGrp.add(mesh);
+    return totalLen;
   }
 
   function planCampusRoute(startId, endId) {
@@ -313,10 +315,7 @@ export function createNavigation({
     const pts = runAStar(sx, sy, bEnd.ex, bEnd.ey);
     if(pts.length<2){showActionToast("当前地点没有可通行路线，请先回到路面。");return null}
     if(Math.hypot(sx-bEnd.ex,sy-bEnd.ey)<.5){showActionToast("起点和终点在同一位置");return null}
-    runtime.activeNavPath = pts;
-    const { mesh, totalLen } = buildGlowingRibbon(pts);
-    mesh.material.blending=THREE.NormalBlending;mesh.material.opacity=.82;
-    navGrp.add(mesh);
+    const totalLen = showPath(pts, .82);
 
     // Start (emerald) & Goal (amber) pulsing ground rings + goal vertical light beam
     const mkRing = (x, y, hex) => {
@@ -557,16 +556,8 @@ export function createNavigation({
     }),
   };
 
-  function showDeliveryPath(path, opacity) {
-    runtime.activeNavPath = path;
-    const { mesh } = buildGlowingRibbon(path);
-    mesh.material.blending = THREE.NormalBlending;
-    mesh.material.opacity = opacity;
-    navGrp.add(mesh);
-  }
-
   return {
-    nearestRoad: anchors.nearest, runAStar, showDeliveryPath, clearNavRoute, refreshDirections,
+    nearestRoad: anchors.nearest, runAStar, showPath, clearNavRoute, refreshDirections,
     showGroundAngle, closeGroundLook, openGroundLook, renderGroundLook,
     clearBuildingHighlight, handleCanvasBuildingClick, updateSmartGuide,
     get selectedBuilding() { return selectedBuilding; },

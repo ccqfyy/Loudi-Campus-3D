@@ -3,17 +3,17 @@ import * as THREE from 'three';
 export function createCyclist({ scene, crash12, glowSprites, player, mergeSolidVertexColored }, runtime) {
   // Third-person cyclist. All joints are in the bicycle's local coordinates.
   // A two-link solution fixes the shoe to its crank and each hand to its grip.
-  function makeCourier(ghost=null){
-    const cloth=ghost||new THREE.MeshStandardMaterial({roughness:.79, metalness:.015});
+  function makeCourier(){
+    const cloth=new THREE.MeshStandardMaterial({roughness:.79, metalness:.015});
     const body=new THREE.InstancedMesh(new THREE.SphereGeometry(1,14,10),cloth,62);
     const trim=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),cloth,48);
     const limbs=new THREE.InstancedMesh(new THREE.CylinderGeometry(.90,1,1,10,1),cloth,32);
-    const rig=new THREE.Group();rig.name=ghost?"个人最佳":"月塘信使";rig.visible=false;scene.add(rig);
-    [body,trim,limbs].forEach(m=>{m.castShadow=!ghost;m.receiveShadow=!ghost;m.frustumCulled=false;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);rig.add(m)});
+    const rig=new THREE.Group();rig.name="月塘信使";rig.visible=false;scene.add(rig);
+    [body,trim,limbs].forEach(m=>{m.castShadow=m.receiveShadow=true;m.frustumCulled=false;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);rig.add(m)});
     const d=new THREE.Object3D(),up=new THREE.Vector3(0,1,0),unit=new THREE.Vector3(),col=new THREE.Color();
     const V=(x,y,z)=>new THREE.Vector3(x,y,z);
     const ink=0x18263b, cuff=0x233a4b, cream=0xf5efdb, jade=0x126260, lining=0x43a59a, amber=0xc57425, boot=0xe5e2cf,skin=0xc58963;
-    function emit(m,c){d.updateMatrix();m.setMatrixAt(m.count,d.matrix);m.setColorAt(m.count++,col.setHex(ghost?0xffffff:c).convertSRGBToLinear())}
+    function emit(m,c){d.updateMatrix();m.setMatrixAt(m.count,d.matrix);m.setColorAt(m.count++,col.setHex(c).convertSRGBToLinear())}
     function shape(m,c,x,y,z,sx,sy,sz,r=0,rz=0){
       d.position.set(x,y,z);d.scale.set(sx,sy,sz);d.rotation.set(r,0,rz);emit(m,c);
     }
@@ -28,11 +28,12 @@ export function createCyclist({ scene, crash12, glowSprites, player, mergeSolidV
       return a.clone().lerp(b,.5).addScaledVector(pole,Math.sqrt(Math.max(.0005,len*len-span*span/4)));
     }
 
-    return function(time,other=null,phase=runtime.pedalPhase,steering=player.steer){
-      rig.visible=ghost?!!other&&other.userData.type!=='sport':runtime.activeVehicle.userData.type!=='sport'&&
+    return function(time){
+      const veh = runtime.activeVehicle;
+      rig.visible=veh.userData.type!=='sport'&&
         !runtime.loop727.onboard && runtime.isMounted && runtime.camMode!==3 && !(runtime.camMode===4&&runtime.ridingPov==='fpv') && !runtime.cinemaActive && !runtime.activePhotoSpot;
       if(!rig.visible)return;
-      const veh=other||runtime.activeVehicle, sc=veh.userData.type==='scooter';
+      const sc=veh.userData.type==='scooter', phase=runtime.pedalPhase, steering=player.steer;
       rig.position.copy(veh.position);rig.quaternion.copy(veh.quaternion);
       body.count=trim.count=limbs.count=0;
       const effort=sc?0:Math.min(1,Math.abs(player.speed)/6);
@@ -157,5 +158,5 @@ export function createCyclist({ scene, crash12, glowSprites, player, mergeSolidV
       }
     };
   })();
-  return { makeCourier, cyclePose, updateForecourt };
+  return { cyclePose, updateForecourt };
 }

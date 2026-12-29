@@ -4,7 +4,7 @@ import * as THREE from 'three';
 
 export function buildGrass({
     streets61, scene, DORM_BLDG_RECORDS, lakePts, bank6, TREE_EXCLUSION_BOXES, distToPolyEdge,
-    roadsAt, GRASS_MAX_COUNT, GRASS_RADIUS, grassUniforms,
+    GRASS_MAX_COUNT, GRASS_RADIUS, grassUniforms,
   }) {
   const grassIM = (() => {
     // 1) Bake 768x384 campus lawn mask (R = lawn [0..255], G = knoll height / 3.0 [0..255])
@@ -12,19 +12,6 @@ export function buildGrass({
     const minX = -580, minY = -225, spanX = 1280, spanY = 515;
     const data = new Uint8Array(mw * mh * 4);
     const courtAndPlazaBoxes=[[177,341,-222,-39],[484,553,31,96],[559,646,17,245]];
-
-    function nearRoad(wx, wy, pad) {
-      for (const [x0, y0, x1, y1, hw] of roadsAt(wx, wy, pad)) {
-        const minRx = Math.min(x0, x1) - hw - pad, maxRx = Math.max(x0, x1) + hw + pad;
-        if (wx < minRx || wx > maxRx) continue;
-        const minRy = Math.min(y0, y1) - hw - pad, maxRy = Math.max(y0, y1) + hw + pad;
-        if (wy < minRy || wy > maxRy) continue;
-        const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
-        const t = l2 > 0 ? Math.max(0, Math.min(1, ((wx - x0) * dx + (wy - y0) * dy) / l2)) : 0;
-        if (Math.hypot(wx - (x0 + t * dx), wy - (y0 + t * dy)) <= hw + pad) return true;
-      }
-      return false;
-    }
 
     const exclusionAt = createIndex(TREE_EXCLUSION_BOXES,
       ([x0, x1, y0, y1]) => [x0, y0, x1, y1], 1.5);
@@ -50,7 +37,7 @@ export function buildGrass({
           if (rRot >= 14.2 && rRot <= 26) isLawn = false;
         }
         // Paved road shoulders and the gaps between planted sectors.
-        if (isLawn && (nearRoad(wx, wy, 3.1)||streets61.fanWalk(wx,wy))) isLawn = false;
+        if (isLawn && (streets61.isOnPavedRoad(wx, wy, 3.1)||streets61.fanWalk(wx,wy))) isLawn = false;
         // Exclude building boxes & courts & main plaza
         if (isLawn) {
           for (const [x0, x1, y0, y1] of exclusionAt(wx, wy)) {

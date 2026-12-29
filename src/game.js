@@ -41,7 +41,7 @@ import { createContacts } from './systems/contacts.js';
 import { createCrashes } from './systems/crashes.js';
 import { createCyclist } from './systems/cyclist.js';
 import { createParking, parkBoxDepth, PARK_MAX } from './systems/parking.js';
-import { indexBuildings, indexTrees, indexRoads } from './systems/spatial.js';
+import { indexBuildings, indexTrees } from './systems/spatial.js';
 import { createTraffic } from './systems/traffic.js';
 import { createVehiclePhysics, FIXED_DT, SPORT_BOOST_MAX } from './systems/vehiclePhysics.js';
 import { createWalking } from './systems/walking.js';
@@ -49,18 +49,22 @@ import { createWeather } from './systems/weather.js';
 
 import { createBasketball } from './gameplay/basketball.js';
 import { createBus } from './gameplay/bus.js';
+import { steerDelivery } from './gameplay/deliveryRoute.js';
 import { createDroneTour } from './gameplay/drone.js';
 import { createMissions } from './gameplay/missions.js';
 import { createNavigation } from './gameplay/navigation.js';
 import { createOutdoorActivities } from './gameplay/outdoors.js';
 import { createPhotography, formatHourLabel } from './gameplay/photography.js';
-import { createReplay } from './gameplay/replay.js';
 import { createStamps } from './gameplay/stamps.js';
 
-import { paintMinimap } from './ui/minimap.js';
+import { createCover } from './ui/cover.js';
+import { createIndoorUI } from './ui/indoor.js';
+import { createMinimap } from './ui/minimap.js';
 import { createPanels } from './ui/panels.js';
 import { createFrameMonitor } from './ui/performance.js';
 import { createRideStatus } from './ui/rideStatus.js';
+
+const vehicleTypes = ['sport', 'yellow', 'scooter'];
 
 export async function startGame(models, stage) {
   // Read changing values at use time. Systems register callbacks during
@@ -99,14 +103,12 @@ export async function startGame(models, stage) {
     get gait() { return gait; },
     get isDrifting() { return vehiclePhysics.isDrifting; },
     get driftSlipLat() { return vehiclePhysics.driftSlipLat; },
-    get currentIndoorVenue() { return currentIndoorVenue; },
     get lastAtmoSnapshot() { return atmosphere.snapshot; },
     get options10() { return options10; },
     get audioCtx() { return audioCtx; }, set audioCtx(value) { audioCtx = value; },
     get previewScale() { return previewScale; },
     get pedalPhase() { return vehiclePhysics.pedalPhase; },
     get chaseSmoothFov() { return chaseSmoothFov; }, set chaseSmoothFov(value) { chaseSmoothFov = value; },
-    get lastMinimapMs() { return lastMinimapMs; }, set lastMinimapMs(value) { lastMinimapMs = value; },
   };
 
   const $id=id=>document.getElementById(id);
@@ -115,6 +117,7 @@ export async function startGame(models, stage) {
   const pressStart=()=>!coverEl.classList.contains('hidden'),inPause=()=>!modal.hidden;
 
   const streets61 = createStreets({ DATA });
+  const { isOnPavedRoad, pavedSegments: allRoadSegments } = streets61;
 
   window.addEventListener('error',()=>{
     const c=document.getElementById("cover"),btn=document.getElementById("btn-start");
@@ -617,7 +620,7 @@ export async function startGame(models, stage) {
   document.addEventListener('visibilitychange',()=>ambientSound?.mute(shouldMute()));
 
   const panels = createPanels({
-    $id, modal, atlas, pressStart, inPause, drawMinimap, parkUi, release, renderer,
+    $id, modal, atlas, pressStart, inPause, drawMinimap: () => minimap.draw(), parkUi, release, renderer,
   }, runtime);
   const { openPanel, closePanels, paper } = panels;
   const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -660,11 +663,9 @@ export async function startGame(models, stage) {
     [-355, -55, "sport"], [460, 196, "yellow"], [172.5, 256, "sport"], [-510, -100, "scooter"],
     [438, -82, "sport"], [362, 152, "yellow"],
   ];
-  // Vertex-colored single-draw-call parked vehicle prototype cache (cuts ~280 draw calls -> 1 per parked bike)
+  // Each vehicle type shares a single merged geometry across all parked instances.
   const parkedVehMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.32 });
-  const parkedProtoGeoCache = {};
   function buildMergedVehicleGeo(type) {
-    if (parkedProtoGeoCache[type]) return parkedProtoGeoCache[type];
     const tmp = MOD.buildDetailedVehicle(type, M);
     tmp.updateMatrixWorld(true);
     const parts = [];
@@ -672,18 +673,15 @@ export async function startGame(models, stage) {
       if (!ch.isMesh || !ch.geometry || ch.userData.doorPane) return;
       parts.push(ch);
     });
-    const merged = mergeVehicleGeometry(parts);
-    parkedProtoGeoCache[type] = merged;
-    return merged;
+    return mergeVehicleGeometry(parts);
   }
   const { prepareVehicle, disposeVehicle } = createVehicleRenderer({
     scene, skyDome, minimapBuildings, motionPreference, camTreeObstacles, parkedVehMat, M,
   }, runtime);
 
-  // Batch all 12 parked campus vehicles into 3 InstancedMeshes (sport / yellow / scooter = 3 Draw Calls total!)
   const parkedTypeIMs = {};
   const _pvDummy = new THREE.Object3D();
-  ["sport", "yellow", "scooter"].forEach(t => {
+  vehicleTypes.forEach(t => {
     const im = new THREE.InstancedMesh(buildMergedVehicleGeo(t), parkedVehMat, parkedSpawns.length);
     im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
     im.count = 0;
@@ -691,7 +689,7 @@ export async function startGame(models, stage) {
     parkedTypeIMs[t] = im;
   });
   function syncParkedVehicleInstances(cam=null,forward=null,cos=-1) {
-    ["sport", "yellow", "scooter"].forEach(t => { parkedTypeIMs[t].count = 0; });
+    vehicleTypes.forEach(t => { parkedTypeIMs[t].count = 0; });
     parkedVehicles.forEach(pv => {
       if(pv.item12?.status)return;
       if(cam){
@@ -707,7 +705,7 @@ export async function startGame(models, stage) {
       _pvDummy.updateMatrix();
       im.setMatrixAt(idx, _pvDummy.matrix);
     });
-    ["sport", "yellow", "scooter"].forEach(t => {
+    vehicleTypes.forEach(t => {
       parkedTypeIMs[t].instanceMatrix.needsUpdate = true;
       parkedTypeIMs[t].visible = parkedTypeIMs[t].count > 0;
     });
@@ -722,7 +720,6 @@ export async function startGame(models, stage) {
   // Player & State
   let uiHidden = false;
   let bellTimer = 0, physAccum = 0;
-  const trailPts = [];
 
   const skidMarks = createSkidMarks(worldGrp);
   const { spawnSkidMark, updateSkidMarks } = skidMarks;
@@ -917,9 +914,12 @@ export async function startGame(models, stage) {
   const courier8 = loadCourier8(models.courier);
   models = null;
   const standing = id => !structures.buildings.get(id).destroyed;
-  const libraryHall = (x,y,z) => Math.abs(x-362)<11 && y>38 && y<83 && z<5 && standing('library');
-  const gymHall = (x,y,z) => Math.abs(x-332)<37 && Math.abs(y-205)<28 && z<12 && standing('hero_gymnasium');
-  const drivingRestrictedHall = (x,y,z) => libraryHall(x,y,z) || gymHall(x,y,z);
+  function venueAt(x, y, z) {
+    if (Math.abs(x - 362) < 11 && y > 38 && y < 83 && z < 5 && standing('library')) return 'library';
+    if (Math.abs(x - 332) < 37 && Math.abs(y - 205) < 28 && z < 12 && standing('hero_gymnasium')) return 'gym';
+    return null;
+  }
+  const drivingRestrictedHall = (x, y, z) => venueAt(x, y, z) !== null;
   const { resolveSafeChaseCamDist, walkMaxArm } = createCameraCollision({
     buildingsAt, treesAt, camRailObstacles, player, getGroundHeight,
   });
@@ -1024,13 +1024,7 @@ export async function startGame(models, stage) {
     updatePovButton();
   }
 
-  document.querySelectorAll("#cover-seasons .pick-btn").forEach(b => b.onclick = () => setSeason(b.dataset.season));
   document.querySelectorAll("#right-panel .s-btn").forEach(b => b.onclick = () => setSeason(b.dataset.season));
-  document.querySelectorAll("#cover-vehicles .pick-btn").forEach(b => b.onclick = () => {
-    document.querySelectorAll("#cover-vehicles .pick-btn").forEach(x => x.classList.remove("active"));
-    b.classList.add("active");
-    swapActiveVehicleType(b.dataset.veh);putLocal("vehicle.pick",b.dataset.veh);refreshCover();
-  });
   document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => Number(b.dataset.mode)===2?manualWalkMode():setMode(Number(b.dataset.mode)));
   function manualWalkMode(){if(runtime.camMode===4&&runtime.isMounted&&activeVehicle.userData.type==="sport")toggleMountOrSwap();else setMode(2);}
   document.getElementById("time-slider").oninput = e => { runtime.currentHour = parseFloat(e.target.value); updateAtmosphere(); };
@@ -1042,34 +1036,18 @@ export async function startGame(models, stage) {
 
   document.getElementById("pov-btn").onclick = changeCurrentPov;
   document.getElementById("walk-pov-direct").onclick = switchWalkPov;
-  document.getElementById("lm-toggle").onclick = () => {
-    const ch = document.getElementById("lm-chips");
-    const col = ch.classList.toggle("collapsed");
-    document.getElementById("lm-arrow").textContent = col ? "▸" : "▾";
-  };
 
-  // Minimap (Pre-rendered Static Campus Map + Live Riding Trail + Directional Arrow) & Collapsible Chips
-  const mmCanvas = document.getElementById("minimap");
-  const mmCtx = mmCanvas.getContext("2d");
-  const mmStaticCanvas = document.createElement("canvas");
-  mmStaticCanvas.width = mmCanvas.width;
-  mmStaticCanvas.height = mmCanvas.height;
-  let mapRevision = -1;
-  function refreshFootprints() {
-    if (mapRevision === structures.revision) return;
-    mapRevision = structures.revision;
-    paintMinimap({ DATA, minimapBuildings, lakePts, mmStaticCanvas, structures });
+  const minimap = createMinimap({
+    DATA, minimapBuildings, lakePts, structures, canvas: $id('minimap'), atlas, openPanel, teleportTo,
+  }, runtime);
+  const places = $id('atlas-places');
+  for (const landmark of DATA.landmarks) {
+    const button = document.createElement('button');
+    button.className = 'lm-chip';
+    button.textContent = landmark.name.replace('(可进馆)', '');
+    button.onclick = () => teleportTo(landmark);
+    places.append(button);
   }
-  refreshFootprints();
-
-  const chipsWrap = document.getElementById("lm-chips");
-  DATA.landmarks.forEach(lm => {
-    const c = document.createElement("button");
-    c.className = "lm-chip";
-    c.textContent = lm.name.replace("(可进馆)", "");
-    c.onclick = () => teleportTo(lm);
-    chipsWrap.appendChild(c);
-  });
 
   function snapCameraBehindPlayer() {
     resetSportPresentation();
@@ -1090,53 +1068,15 @@ export async function startGame(models, stage) {
     }
   }
 
-  // === Item 5: Landmark Indoor Interactivity (Gym Shoot-Around + Library Seasonal Letters) ===
-  const SEASONAL_LETTERS = {
-    spring: {
-      kicker: "春 · 樱雨与新樟 · 致初见月塘街727号的你",
-      title: "第一封信：春·月塘樱雨",
-      body: "三月微风拂过月塘街南门，文化广场两侧的早樱与新樟一齐吐露新芽。\n\n从主教学楼前穿行而过，晨读声与单车铃声在红砖廊柱间回荡。若你在新图书馆落地窗前停驻片刻，刚好能看见淡粉色的花瓣掠过知行广场，落在翻开的书页旁。",
-      sign: "—— 写于娄底职业技术学院 · 新图书馆一层阅览大厅 · 仲春"
+  const basketball = createBasketball({ worldGrp, awardStamp, player }, runtime);
+  const { bballGrp, shootState, launchBasketballShot, updateBasketball } = basketball;
+  const { updateInteriorHUD, openLetterModal, closeLetterModal } = createIndoorUI({
+    $id, release, awardStamp, venueAt, setIndoorViewpoint, basketball,
+    leaveVenue(id) {
+      teleportTo(DATA.landmarks.find(l => l.id === id));
+      setMode(4);
     },
-    summer: {
-      kicker: "夏 · 浓荫与荷风 · 致奔跑在湘中盛夏的你",
-      title: "第二封信：夏·学海蝉鸣",
-      body: "盛夏的学海湖总是校园里最凉爽的去处。湖心亭檐角映在水面，田田荷叶随风轻晃，岸边微起伏的草坡上藏着此起彼伏的蝉鸣。\n\n傍晚七点，400米标准田径场亮起高杆灯，体育馆里的哨声和篮球撞击地板的节奏，拼成了湘中夏夜最热烈的注脚。",
-      sign: "—— 写于娄底职业技术学院 · 学海湖畔与新图书馆 · 盛夏"
-    },
-    autumn: {
-      kicker: "秋 · 金桂与银杏 · 致静心沉淀的你",
-      title: "第三封信：秋·一教银杏",
-      body: "十月下旬，第一教学楼与综合楼沿线的银杏陆续镀上暖金，丹桂香气沿着崇德路与毓秀路一路漫进宿舍区。\n\n斜阳把教学楼长长的影子拉过林荫道，也把技能竞赛备赛灯火映得格外温柔。每一页写满批注的笔记，都在悄悄指向更远的未来。",
-      sign: "—— 写于娄底职业技术学院 · 第一教学楼与新图书馆 · 深秋"
-    },
-    winter: {
-      kicker: "冬 · 清雾与暖阳 · 致并肩前行的你",
-      title: "第四封信：冬·艺体暖阳",
-      body: "冬日清晨的湘中常有薄雾，远山隐在淡青色天幕之后，体育馆弧形银灰屋顶反射着柔和的冬阳。\n\n推门步入新图书馆一层，挑高中庭与暖黄书架灯立刻驱散寒意；或者去体育馆罚球线投出一记漂亮的弧线——四季更迭，月塘街的故事始终热气腾腾。",
-      sign: "—— 写于娄底职业技术学院 · 新图书馆与体育馆 · 暖冬"
-    }
-  };
-
-  // 3D Basketball & Glowing Trajectory Arc inside Gymnasium (gymX=332, gymY=205, East hoop=(345.54, 205, 3.05))
-  const { bballGrp, shootState, refreshScoreboard, launchBasketballShot, updateBasketball } = createBasketball({ worldGrp, awardStamp, player }, runtime);
-
-  function openLetterModal(seasonKey) {
-    const item = SEASONAL_LETTERS[seasonKey] || SEASONAL_LETTERS.spring;
-    document.getElementById("letter-kicker").textContent = item.kicker;
-    document.getElementById("letter-title").textContent = item.title;
-    document.getElementById("letter-body").textContent = item.body;
-    document.getElementById("letter-sign").textContent = item.sign;
-    release();document.getElementById("letter-modal").classList.add("show");
-    awardStamp("library");
-  }
-  function closeLetterModal() {
-    document.getElementById("letter-modal").classList.remove("show");
-  }
-  document.getElementById("letter-close").addEventListener("click", closeLetterModal);
-  document.getElementById("letter-modal").addEventListener("click", e => {
-    if (e.target.id === "letter-modal") closeLetterModal();
-  });
+  }, runtime);
 
   function setIndoorViewpoint(x, y, yaw) {
     runtime.isMounted = false;
@@ -1144,121 +1084,6 @@ export async function startGame(models, stage) {
     player.x = x; player.y = y; player.z = getGroundHeight(x, y); player.yaw = yaw; stopHorizontal(player);
     updateSunShadowFollow();
     snapCameraBehindPlayer();
-  }
-
-  let currentIndoorVenue = null;
-  function renderIndoorCard(venue) {
-    if (venue === currentIndoorVenue) return;
-    currentIndoorVenue = venue;
-    const card = document.getElementById("indoor-card");
-    const viewsEl = document.getElementById("ic-views");
-    const actsEl = document.getElementById("ic-actions");
-    const scoreEl = document.getElementById("ic-score");
-    if (!venue) {
-      card.classList.remove("show");
-      return;
-    }
-    viewsEl.innerHTML = "";
-    actsEl.innerHTML = "";
-    if (venue === "gym") {
-      document.getElementById("ic-title").textContent = "🏟️ 体育馆 · 室内篮球场互动";
-      document.getElementById("ic-badge").textContent = "按 E 罚球线投篮";
-      scoreEl.style.display = "flex";
-      refreshScoreboard();
-      [
-        ["🏀 罚球线视角", () => setIndoorViewpoint(338, 205, -Math.PI / 2)],
-        ["🎯 球场中圈", () => setIndoorViewpoint(332, 205, -Math.PI / 2)],
-        ["🪑 看台视角", () => setIndoorViewpoint(332, 221.5, Math.PI)],
-      ].forEach(([label, fn]) => {
-        const b = document.createElement("button");
-        b.className = "ic-btn"; b.textContent = label; b.onclick = fn;
-        viewsEl.appendChild(b);
-      });
-      const shootBtn = document.createElement("button");
-      shootBtn.className = "ic-btn primary";
-      shootBtn.textContent = "🏀 投出一球 (E)";
-      shootBtn.onclick = () => {
-        if (Math.hypot(player.x - 339.5, player.y - 205) > 12) setIndoorViewpoint(338, 205, -Math.PI / 2);
-        launchBasketballShot();
-      };
-      actsEl.appendChild(shootBtn);
-    } else if (venue === "library") {
-      document.getElementById("ic-title").textContent = "📚 新图书馆 · 一层阅览大厅";
-      document.getElementById("ic-badge").textContent = "《月塘来信》校史信笺";
-      scoreEl.style.display = "none";
-      [
-        ["📖 中庭书山", () => setIndoorViewpoint(362, 53, 0)],
-        ["🪟 落地阅览窗", () => setIndoorViewpoint(369, 66, -Math.PI / 3)],
-        ["🏛️ 大厅入口", () => setIndoorViewpoint(362, 41, 0)],
-      ].forEach(([label, fn]) => {
-        const b = document.createElement("button");
-        b.className = "ic-btn"; b.textContent = label; b.onclick = fn;
-        viewsEl.appendChild(b);
-      });
-      [
-        ["🌸 春·月塘樱雨", "spring"],
-        ["🌿 夏·学海蝉鸣", "summer"],
-        ["🍂 秋·一教银杏", "autumn"],
-        ["❄️ 冬·艺体暖阳", "winter"],
-      ].forEach(([label, key]) => {
-        const b = document.createElement("button");
-        b.className = "ic-btn"; b.textContent = label;
-        b.onclick = () => openLetterModal(key);
-        actsEl.appendChild(b);
-      });
-    }
-    const leave=document.createElement("button");
-    leave.className="ic-btn";leave.id="exit-hall";leave.textContent="离馆骑行";
-    leave.onclick=()=>{teleportTo(DATA.landmarks.find(l=>l.id===venue));setMode(4);};
-    actsEl.appendChild(leave);
-    card.classList.add("show");
-  }
-
-  window.__triggerIndoorAction = (action) => {
-    if (action === "view_ft") setIndoorViewpoint(338, 205, -Math.PI / 2);
-    else if (action === "view_center") setIndoorViewpoint(332, 205, -Math.PI / 2);
-    else if (action === "view_stands") setIndoorViewpoint(332, 221.5, Math.PI);
-    else if (action === "shoot") {
-      setIndoorViewpoint(338, 205, -Math.PI / 2);
-      launchBasketballShot(true);
-    }
-    else if (action === "lib_atrium") setIndoorViewpoint(362, 53, 0);
-    else if (action === "lib_window") setIndoorViewpoint(369, 66, -Math.PI / 3);
-    else if (action === "lib_lobby") setIndoorViewpoint(362, 41, 0);
-    else if (action.startsWith("letter_")) openLetterModal(action.replace("letter_", ""));
-    else if (action === "close_letter") closeLetterModal();
-    updateInteriorHUD();
-  };
-  window.__indoorState = () => ({
-    venue: currentIndoorVenue,
-    cardVisible: document.getElementById("indoor-card").classList.contains("show"),
-    letterOpen: document.getElementById("letter-modal").classList.contains("show"),
-    attempts: shootState.attempts,
-    made: shootState.made,
-    streak: shootState.streak,
-    ballActive: shootState.active,
-  });
-
-  function updateInteriorHUD() {
-    const inLibrary = libraryHall(player.x, player.y, player.z);
-    const inGym = gymHall(player.x, player.y, player.z);
-    const venue = inLibrary ? 'library' : inGym ? 'gym' : null;
-    if (venue === currentIndoorVenue) return { inLibrary, inGym };
-    const intPill = document.getElementById("interior-pill");
-    if (inLibrary) {
-      intPill.style.display = "inline-block";
-      intPill.textContent = "已进入新图书馆一层大厅";
-      renderIndoorCard("library");
-    } else if (inGym) {
-      intPill.style.display = "inline-block";
-      intPill.textContent = "已进入体育馆室内篮球场";
-      renderIndoorCard("gym");
-    } else {
-      intPill.style.display = "none";
-      intPill.textContent = "";
-      renderIndoorCard(null);
-    }
-    return { inLibrary, inGym };
   }
 
   function teleportTo(lm,jobReset=false) {
@@ -1287,78 +1112,11 @@ export async function startGame(models, stage) {
       activeVehicle.position.set(player.x,player.z,-player.y);
       activeVehicle.rotation.set(0, player.yaw, 0);
     }
-    trailPts.length = 0;
-    trailPts.push([player.x, player.y]);
+    minimap.resetTrail(player);
     updateSunShadowFollow();
     snapCameraBehindPlayer();
-    const { inLibrary, inGym } = updateInteriorHUD();
-    bballGrp.visible = standing('hero_gymnasium') && (inGym || Math.hypot(player.x - 332, player.y - 205) < 85);
-    if (inLibrary) document.getElementById("loc-title").textContent = "新图书馆 · 一层阅览大厅";
-    else if (inGym) document.getElementById("loc-title").textContent = "体育馆 · 室内篮球场";
-    else document.getElementById("loc-title").textContent = lm.name;
-  }
-
-  mmCanvas.addEventListener("click", e => {
-    if(runtime.job||loop727.onboard)return;
-    if(atlas.hidden){openPanel('atlas-btn');return}
-    const rect = mmCanvas.getBoundingClientRect();
-    const mx = (e.clientX - rect.left) * (mmCanvas.width / rect.width);
-    const my = (e.clientY - rect.top) * (mmCanvas.height / rect.height);
-    const wx = (mx / mmCanvas.width) * 1320 - 580;
-    const wy = 340 - (my / mmCanvas.height) * 590;
-    teleportTo({ id: "map", name: `校园漫游 (${wx.toFixed(0)}m, ${wy.toFixed(0)}m)`, x: wx, y: wy, yaw: player.yaw });
-  });
-
-  function drawMinimap() {
-    refreshFootprints();
-    const w = mmCanvas.width, h = mmCanvas.height;
-    const sx = x => (x + 580) / 1320 * w;
-    const sy = y => (340 - y) / 590 * h;
-    mmCtx.drawImage(mmStaticCanvas, 0, 0);
-
-    loop727.map(mmCtx,sx,sy);if(loop727.onboard)return;
-    // Riding trail
-    if (trailPts.length >= 2) {
-      mmCtx.strokeStyle = "rgba(56, 189, 248, 0.85)";
-      mmCtx.lineWidth = 2.2;
-      mmCtx.beginPath();
-      trailPts.forEach(([tx, ty], i) => i === 0 ? mmCtx.moveTo(sx(tx), sy(ty)) : mmCtx.lineTo(sx(tx), sy(ty)));
-      mmCtx.stroke();
-    }
-
-    // Active A* Navigation Route on Minimap
-    if (runtime.activeNavPath.length >= 2) {
-      mmCtx.save();
-      mmCtx.strokeStyle = "#38bdf8";
-      mmCtx.lineWidth = 3.2;
-      mmCtx.lineCap = "round";
-      mmCtx.lineJoin = "round";
-      mmCtx.beginPath();
-      runtime.activeNavPath.forEach(([nx, ny], i) => i === 0 ? mmCtx.moveTo(sx(nx), sy(ny)) : mmCtx.lineTo(sx(nx), sy(ny)));
-      mmCtx.stroke();
-      const p0 = runtime.activeNavPath[0], p1 = runtime.activeNavPath[runtime.activeNavPath.length - 1];
-      mmCtx.fillStyle = "#10b981"; mmCtx.beginPath(); mmCtx.arc(sx(p0[0]), sy(p0[1]), 4.5, 0, Math.PI * 2); mmCtx.fill();
-      mmCtx.fillStyle = "#f59e0b"; mmCtx.beginPath(); mmCtx.arc(sx(p1[0]), sy(p1[1]), 5.2, 0, Math.PI * 2); mmCtx.fill();
-      mmCtx.restore();
-    }
-
-    // Player FOV cone + chevron
-    const px = sx(player.x), py = sy(player.y);
-    mmCtx.save();
-    mmCtx.translate(px, py);
-    mmCtx.rotate(-player.yaw);
-    const grad = mmCtx.createRadialGradient(0, 0, 2, 0, 0, 26);
-    grad.addColorStop(0, "rgba(251, 191, 36, 0.35)");
-    grad.addColorStop(1, "rgba(251, 191, 36, 0.0)");
-    mmCtx.fillStyle = grad;
-    mmCtx.beginPath(); mmCtx.moveTo(0, 0); mmCtx.arc(0, 0, 26, -Math.PI * 0.72, -Math.PI * 0.28); mmCtx.closePath(); mmCtx.fill();
-
-    mmCtx.fillStyle = "#ffffff";
-    mmCtx.strokeStyle = "#0f172a";
-    mmCtx.lineWidth = 1.5;
-    mmCtx.beginPath(); mmCtx.moveTo(0, -8); mmCtx.lineTo(6, 6); mmCtx.lineTo(0, 3); mmCtx.lineTo(-6, 6); mmCtx.closePath();
-    mmCtx.fill(); mmCtx.stroke();
-    mmCtx.restore();
+    $id('loc-title').textContent = updateInteriorHUD() || lm.name;
+    bballGrp.visible = standing('hero_gymnasium') && Math.hypot(player.x - 332, player.y - 205) < 85;
   }
 
   // Input Handling
@@ -1552,22 +1310,6 @@ export async function startGame(models, stage) {
     }
   }
 
-  const allRoadSegments = [];
-  [...DATA.osm_roads, ...DATA.internal_roads].forEach(r => {
-    for (let i = 0; i < r.pts.length - 1; i++) {
-      allRoadSegments.push([r.pts[i][0], r.pts[i][1], r.pts[i + 1][0], r.pts[i + 1][1], r.w * 0.52]);
-    }
-  });
-  const roadsAt = indexRoads(allRoadSegments);
-  function isOnPavedRoad(x, y) {
-    for (const [x0, y0, x1, y1, hw] of roadsAt(x, y)) {
-      const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
-      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / l2)) : 0;
-      if (Math.hypot(x - (x0 + t * dx), y - (y0 + t * dy)) <= hw) return true;
-    }
-    return false;
-  }
-
   // === GPU-Driven Near-Field Instanced Grass (42m radius, 3,600 crossed blade tufts, 1 Draw Call) ===
   const GRASS_MAX_COUNT = 3600;
   const GRASS_RADIUS = 42.0;
@@ -1585,7 +1327,7 @@ export async function startGame(models, stage) {
   };
 
   let grassIM;
-  const createGrass = () => buildGrass({ streets61, scene, DORM_BLDG_RECORDS, lakePts, bank6, TREE_EXCLUSION_BOXES, distToPolyEdge, roadsAt, GRASS_MAX_COUNT, GRASS_RADIUS, grassUniforms });
+  const createGrass = () => buildGrass({ streets61, scene, DORM_BLDG_RECORDS, lakePts, bank6, TREE_EXCLUSION_BOXES, distToPolyEdge, GRASS_MAX_COUNT, GRASS_RADIUS, grassUniforms });
 
   const GRASS_SEASON_PALETTE = {
     spring: { base: 0x4b873e, tip: 0x86cf58 }, // 嫩绿
@@ -1805,7 +1547,7 @@ export async function startGame(models, stage) {
   }, runtime);
 
   const useEconomyMaterials = createEconomyMaterials(batchedStaticGrp, M);
-  const { makeCourier, cyclePose, updateForecourt } = createCyclist({ scene, crash12, glowSprites, player, mergeSolidVertexColored }, runtime);
+  const { cyclePose, updateForecourt } = createCyclist({ scene, crash12, glowSprites, player, mergeSolidVertexColored }, runtime);
 
   let lastT = performance.now(), validPreviousFrame=false;
   let lastRenderedFrame=null,longestFrame=null,longFrames=0,contextLosses=0,contextUnavailable=false,nextDiagRefresh=0;
@@ -1813,13 +1555,6 @@ export async function startGame(models, stage) {
   renderer.domElement.addEventListener("webglcontextrestored",()=>{contextUnavailable=false;});
   const frameMonitor = createFrameMonitor(renderer);
   const updateRideStatus = createRideStatus(player, DATA.landmarks, CAMPUS_BUILDINGS);
-  let minimapVisible = true;
-  if ('IntersectionObserver' in window) {
-    const mapObserver = new IntersectionObserver(entries => {
-      minimapVisible = entries.at(-1).isIntersecting;
-    });
-    mapObserver.observe(mmCanvas);
-  }
   const diagPanel=document.getElementById("frame-diagnostics"),diagLabel=document.getElementById("frame-diagnostics-text");
   function describeFrameDiagnostics(){
     const p=longestFrame;
@@ -1828,7 +1563,6 @@ export async function startGame(models, stage) {
   }
   diagPanel.addEventListener("toggle",()=>{if(diagPanel.open)describeFrameDiagnostics();});
   window.__frameDiagnostics=()=>({...frameMonitor.stats(),longFrames,contextLosses,longestFrame:longestFrame&&{...longestFrame},previewScale,...drone.diagnostics()});
-  let lastMinimapMs = 0;
   function updateRideContactShadow(){
     // Update dynamic ground contact shadow under activeVehicle (instance 0)
     {
@@ -1886,7 +1620,7 @@ export async function startGame(models, stage) {
     let turn = (keys["KeyA"] || keys["ArrowLeft"] ? 1 : 0) - (keys["KeyD"] || keys["ArrowRight"] ? 1 : 0) - pointer.touchX;
     let brake = !!keys["Space"];
     loop727.tick(dt);
-    if(runtime.job)[fwd,turn,brake]=steerJob(fwd,turn,brake,dt);
+    if (runtime.job) [fwd, turn, brake] = steerDelivery(runtime, fwd, turn, brake, dt);
     if(runtime.cinemaActive){fwd=0;turn=0;brake=true}
     if((runtime.spotCamLock||runtime.spotCamTransition)&&(fwd||turn||brake))clearPhotoSpotCamera();
     if (bellTimer > 0) bellTimer = Math.max(0, bellTimer - dt);
@@ -2023,53 +1757,33 @@ export async function startGame(models, stage) {
     }
 
     arsenal.update(dt);
-    const { inLibrary, inGym } = updateInteriorHUD();
+    const venue = updateInteriorHUD();
     if (!standing('hero_gymnasium')) {
       bballGrp.visible = false;
       shootState.active = false;
-    } else if (inGym) bballGrp.visible = true;
+    } else if (runtime.currentIndoorVenue === 'gym') bballGrp.visible = true;
     // The same rig serves pedestrians, animated entry/exit and the seated driver.
     const riderInCabin=runtime.camMode===4&&runtime.isMounted&&activeVehicle.userData.type==='sport'&&runtime.ridingPov!=='fpv';
     if(runtime.spotCamLock||runtime.spotCamTransition||runtime.cinemaActive||loop727.onboard||(!doorTransit&&runtime.camMode!==2&&!riderInCabin))walkRig.visible=false;
 
     const velocity = runtime.camMode === 2 ? Math.hypot(walking.walkDrive, walking.strafe) :
       runtime.camMode === 3 ? Math.abs(fwd) * 28 : Math.hypot(player.vx, player.vy);
-    const venue = inLibrary ? '新图书馆 · 一层阅览大厅' : inGym ? '体育馆 · 室内篮球场' : '';
     updateRideStatus(now, velocity, vehiclePhysics.isDrifting, vehiclePhysics.sportBoosting, runtime.activePhotoSpot?.name || venue, currentQuality === 'low');
 
-    const toast = document.getElementById("prompt-toast");
-    const nearSport=activeVehicle.userData.type==="sport";
-    if (!runtime.isMounted && Math.hypot(player.x - activeVehicle.position.x, player.y + activeVehicle.position.z) < (nearSport?2.35:4.5)) {
-      toast.textContent = nearSport?"靠近车门后按 F 上车":"按 F 骑上车辆";
-      toast.classList.add("show");
-    } else if (runtime.isMounted && (
-      (standing('library') && Math.hypot(player.x - 362, player.y - 28) < 15) ||
-      (standing('hero_gymnasium') && (Math.hypot(player.x - 289, player.y - 205) < 14 || Math.hypot(player.x - 330, player.y - 169) < 14)))) {
-      toast.textContent = "按 F 下车，可直接步行进入场馆内部";
-      toast.classList.add("show");
-    } else {
-      toast.classList.remove("show");
-    }
-
-    if (!loop727.onboard&&(!trailPts.length || Math.hypot(player.x - trailPts[trailPts.length - 1][0], player.y - trailPts[trailPts.length - 1][1]) > 2.5)) {
-      trailPts.push([player.x, player.y]);
-      if (trailPts.length > 180) trailPts.shift();
-    }
-
-    rainLines.visible=runtime.currentWeather==='rain'&&!(runtime.job?.r.rain&&currentIndoorVenue==='library');
-    updateWeatherEffects(now * 0.001);
-    updateLivingCampus(now * 0.001,dt);
+    rainLines.visible=runtime.currentWeather==='rain'&&!(runtime.job?.r.rain&&runtime.currentIndoorVenue==='library');
+    updateWeatherEffects(nowSec);
+    updateLivingCampus(nowSec,dt);
     arsenal.drawSight();
     updateFireworks();
     if(!loop727.onboard&&(runtime.camMode===2||runtime.camMode===4))checkProximityStamps();
     if(ambientOn)updateAudio(dt);
     updateBasketball(dt);
-    updateSmartGuide(dt, now * 0.001);
+    updateSmartGuide(dt, nowSec);
     outdoors.update(dt,nowSec);
     if (!updateCinemaCamera(now)) updatePhotoSpotCamera(dt);
     skyDome.mesh.position.copy(camera.position);
     updateSunShadowFollow();
-    if (minimapVisible && !loop727.onboard && now - lastMinimapMs >= (currentQuality === "low" ? 150 : 80)) { drawMinimap(); lastMinimapMs = now; }
+    minimap.update(now);
     parkUi(now);
     if(!loop727.onboard)tickInterface(now);
     streamScenery();
@@ -2268,7 +1982,7 @@ export async function startGame(models, stage) {
     try{localStorage.setItem('yuetang.ride.2.'+key,x)}catch{runtime.storageOK=false}
   }
   const loop727 = createBus({
-    scene, camera, showActionToast, crash12, formatHourLabel, exportPostcardPng, trailPts, csMat,
+    scene, camera, showActionToast, crash12, formatHourLabel, exportPostcardPng, resetTrail: minimap.resetTrail, csMat,
     player, playBell, updateAtmosphere, setMode, snapCameraBehindPlayer, teleportTo, clearNavRoute,
     clearBuildingHighlight, clearPhotoSpotCamera, $id, getLocal, putLocal, release, closePanels,
     paper, resume, home, startJourney, leaveRainBus: (...args) => missions.leaveRainBus(...args),
@@ -2280,85 +1994,26 @@ export async function startGame(models, stage) {
   }
   for(const k of Object.keys(STAMPS)) STAMPS[k].done=getLocal('stamp.'+k)==='1';
   refreshStamps();
-  const legacyVehicle='blue';
-  function vehicleFromSaved(id){
-    return id===legacyVehicle?'sport':['sport','yellow','scooter'].includes(id)?id:null;
+  function vehicleFromSaved(id) {
+    if (id === 'blue') return 'sport';
+    return vehicleTypes.includes(id) ? id : null;
   }
-  function migrateLegacyVehicleRecords(){
-    for(const route of ['lake','books'])for(const slot of ['best.','echo.']){
-      const shared=slot+'survey4.'+route+'.',old=getLocal(shared+legacyVehicle),next=getLocal(shared+'sport');
-      if(old!=null&&next==null)putLocal(shared+'sport',old);
-    }
-    if(getLocal('vehicle.pick')===legacyVehicle)putLocal('vehicle.pick','sport');
-  }
-  migrateLegacyVehicleRecords();
-  const bestKey=()=>'survey4.'+runtime.journey+'.'+activeVehicle.userData.type;
-  const timeLabel=ms=> Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+Math.floor(ms%1000/100);
-  // One ride file per route & vehicle. Keep raw elapsed milliseconds (penalties included).
-  const replay = createReplay({
-    scene, buildMergedVehicleGeo, getGroundHeight, player, makeCourier, $id, getLocal, putLocal,
-    bestKey, timeLabel,
-  }, runtime);
+  const savedVehicle = getLocal('vehicle.pick');
+  if (savedVehicle === 'blue') putLocal('vehicle.pick', 'sport');
 
   const missions = createMissions({
     scene, player, isMobileDevice, showActionToast, setWeather, awardStamp, exportPostcardPng,
     getGroundHeight, playBell, setSeason, setMode, snapCameraBehindPlayer, setIndoorViewpoint,
     updateInteriorHUD, teleportTo, hitsCollider, guide, $id, routeEl, pressStart, inPause, getLocal,
-    putLocal, bestKey, timeLabel, replay, refreshCover, release, paper, resume, home, startJourney,
+    putLocal, refreshCover: () => refreshCover(), release, paper, resume, home, startJourney,
   }, runtime);
   const {
-    roads, rainCollected, endJob, rewindJob, steerJob, rideProgress,
-    springStop, springAction, restoreRainScene, rainDo, drawBagHome, bagReview, bagDeliver,
+    endJob, rewindJob, rideProgress, springAction, restoreRainScene, rainDo, bagReview, bagDeliver,
   } = missions;
-
+  const refreshCover = createCover({
+    $id, coverEl, isMobileDevice, missions, stamps: STAMPS, setSeason, setWeather, swapActiveVehicleType, putLocal,
+  }, runtime);
   $id('sound5').onclick=()=>toggleAmbientAudio();
-  document.querySelectorAll('[data-moment]').forEach(b=>b.onclick=()=>{
-    runtime.currentHour=+b.dataset.moment;$id('time-slider').value=runtime.currentHour;
-    setWeather(runtime.currentHour===12?'rain':'clear');refreshCover();
-  });
-  function refreshCover(){
-    const { springCollected, bagCanSave, bagMemory } = missions;
-    const r=roads[runtime.journey],best=Number(getLocal('best.'+bestKey()));
-    for(const b of document.querySelectorAll('[data-moment]'))b.classList.toggle('active',+b.dataset.moment===runtime.currentHour && runtime.currentWeather===(+b.dataset.moment===12?'rain':'clear'));
-    document.querySelectorAll('[data-tour]').forEach(b=>b.classList.toggle('active',b.dataset.tour===runtime.journey));
-    for(const b of document.querySelectorAll('#cover-seasons button'))b.disabled=!!r?.spring;
-    document.querySelectorAll('#cover button:not(#btn-start)').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('active'))));
-    $id('tour-tip').textContent=r?r.brief+' 共 '+r.stops.length+' 站。':(runtime.currentWeather==='rain'?'看同学撑伞经过，听雨落在学海湖上。':runtime.currentHour>=19?'骑过亮灯的宿舍楼，到湖心亭看夜色。':(isMobileDevice?'在南门点车铃，看鸽群飞过金色门拱。':'在南门按 B 响铃，看鸽群起飞。'));
-    $id('best-time').textContent=r?(best?'最佳 '+timeLabel(best)+' · ':'')+Math.round(r.total)+' 米':'已收集 '+Object.values(STAMPS).filter(x=>x.done).length+' / 5 枚印章';
-    $id('btn-start').disabled=false;
-    $id('btn-start').firstElementChild.textContent=r?'开始投递':activeVehicle.userData.type==='sport'?'开跑车出发':'骑车出发';
-    if(r?.bag){
-      const done=bagMemory?.done.length??0;
-      $id('best-time').textContent='已送 '+done+'/3';
-      $id('tour-tip').textContent=r.brief+(done&&done<3?' 从最近已送入口续上。':'');
-      $id('btn-start').firstElementChild.textContent=done===3?'重新领取三封信':bagMemory?'继续校园邮袋':'领取三封信';
-    }
-    $id('rain-bike').textContent=activeVehicle.userData.type==='sport'?'开车送回信':'骑车送回信';
-    if(r?.rain){
-      $id('best-time').textContent='雨天邮戳 '+(Number(rainCollected.ride)+Number(rainCollected.bus))+'/2';
-      $id('tour-tip').textContent=r.brief;
-      $id('btn-start').firstElementChild.textContent='去图书馆取回信';
-    }
-    if(r?.spring){
-      $id('best-time').textContent=springCollected?'春日邮戳已收集 ✓':'限定春日邮戳';
-      $id('tour-tip').textContent=r.brief;
-      $id('btn-start').firstElementChild.textContent='开启春日路线';
-    }
-    $id('load-note').textContent=r?.bag?(bagCanSave?'不限时 · 可切换目标 · 本地续送':'不能自动保存 · 请保留邮袋进度码'):r?.rain?'从午雨出发 · 不限时 · 两种走法可重玩':r?.spring?'固定为春季 · 不限时 · 随时可回到上一步':r?(isMobileDevice?'推住摇杆向前，自动转弯 · 起步开始计时':'按住 W 前进，自动转弯 · 起步开始计时'):(isMobileDevice?'左手摇杆移动 · 右手滑动看风景':'W A S D 移动   ·   鼠标拖动转向   ·   Esc 暂停');
-    const bus=runtime.journey==='bus';
-    $id('cover-vehicles').hidden=bus;$id('bus-choice').hidden=!bus;$id('vtitle').textContent=bus?'观光车票':'挑一辆车';
-    drawBagHome();
-    if(r&&!r.rain&&!r.bag&&getLocal('echo.'+bestKey()))$id('tour-tip').textContent='纪录影子已就位。再骑一次，看看哪一段能更快。';
-    if(bus){
-      $id('ticket-note').textContent=loop727.ticket?'已集齐一圈 ✓':'环游一圈领票';
-      $id('best-time').textContent='全程 '+(loop727.dist/1000).toFixed(2)+' 公里';
-      $id('tour-tip').textContent='自动行驶，站站停靠。点站名可跳站，下车后接着骑。';
-      $id('btn-start').firstElementChild.textContent='乘车出发';
-      $id('load-note').textContent='跟车、前排、鸟瞰三种视角 · 游戏观光线路';
-    }
-  }
-  document.querySelectorAll('[data-tour]').forEach(b=>b.onclick=()=>{runtime.journey=b.dataset.tour;if(runtime.journey==='springpost')setSeason('spring');$id('bag-import-status').textContent='';refreshCover()});
-  coverEl.addEventListener('click',e=>{if(e.target.closest('.pick-btn'))refreshCover()});
   panels.bind();
   $id('btn-route-go').addEventListener('click',()=>{if(guide.route)closePanels()});
   $id('return-view').onclick=()=>{clearPhotoSpotCamera();snapCameraBehindPlayer();closePanels()};
@@ -2367,7 +2022,6 @@ export async function startGame(models, stage) {
   $id('here-button').onclick=()=>{if(!guide.selectedBuilding)return;const b=guide.selectedBuilding;teleportTo({x:b.ex,y:b.ey,yaw:Math.atan2(b.ex-b.cx,b.cy-b.ey),name:b.name,id:b.id});setMode(4);clearBuildingHighlight()};
   function resume(){
     modal.hidden=true;lastT=performance.now();frameBudget.reset();
-    if(runtime.job?.start&&runtime.job.paused){runtime.job.start+=performance.now()-runtime.job.paused;runtime.job.paused=0}
     release();
     if (walking.armed) pointer.lockAim();
   }
@@ -2375,8 +2029,7 @@ export async function startGame(models, stage) {
     if(pressStart()||runtime.cinemaActive||inPause())return;
     if(loop727.onboard){loop727.pause();return}
     if(runtime.job?.r.bag){bagReview();return;}
-    if(runtime.job?.start)runtime.job.paused=performance.now();
-    const txt=runtime.job?.r.rain?'沿指引送回信，不计时。到达后点操作按钮或按 E。迷路时可回到本段起点；改乘可从图书馆重选。':runtime.job?.r.spring?'这是不限时的春日投递。沿金线前进；到达后点提示按钮或按 E。错过路口可用「回上一步」返回上一个已经完成的点。':runtime.job?'经过金色路标即可投递。'+(isMobileDevice?'推住摇杆向前':'按住 W')+' 时，辅助转向会沿路线行驶。手动转向可随时接管。\n回到上一站会加时 3 秒。\n完成后会在本机保存骑行影子，再次用同一车型出发可挑战纪录。':
+    const txt=runtime.job?.r.rain?'沿指引送回信，不计时。到达后点操作按钮或按 E。迷路时可回到本段起点；改乘可从图书馆重选。':runtime.job?.r.spring?'这是不限时的春日投递。沿金线前进；到达后点提示按钮或按 E。错过路口可用「回上一步」返回上一个已经完成的点。':
       isMobileDevice?'左侧摇杆控制方向，拖动画面转动视角。点「地图」找楼栋或传送，点「设置」更换季节与天气。点准星按钮装备或收起，拖动画面自由转向，点「瞄准」放大，点武器名称换枪，点弹量装填。RPG 可以多次击穿同一栋楼的不同位置。开跑车时可在设置里换车漆、切换远近光或开启双闪，点「泊车」可慢速微调。\n\n步行上跑道可记录圈速，在学海湖栈桥可抛竿。':
       '<b>W / S</b> 前进与后退　 <b>A / D</b> 转向\n<b>空格</b> 刹车或跳跃　 <b>V</b> 切换视角\n<b>W＋Shift</b> 自由漫游中的跑车加速，最高 100 km/h\n<b>F</b> 上下车（跑车先停稳）　 <b>G</b> 召唤车辆　 <b>B</b> 车铃\n<b>X</b> 泊车　<b>L</b> 车灯　<b>Z</b> 双闪　<b>鼠标右键</b> 第三人称环视\n<b>步行</b> Shift 奔跑　跑道自动计圈　学海湖栈桥按 E 钓鱼\n<b>1–4</b> 鸟瞰、步行、飞行、使用车辆\n<b>飞行</b> 空格上升，Shift 下降\n<b>M</b> 地图　 <b>H</b> 隐藏界面　 <b>P</b> 航拍\n<b>Q</b> 武器／收起　<b>5 / 6 / 7</b> 手枪、步枪、RPG\n<b>按住 Tab</b> 打开轮盘，鼠标或方向键选择，松开确认\n<b>持枪</b> 移动鼠标转向，A / D 横移，V 切换人称\n<b>按住右键</b> 放大瞄准　<b>左键</b> 射击　<b>滚轮 / C</b> 换枪\n<b>R</b> 持枪时装填，平时回南门　<b>退格</b> 回主路\nRPG 可在同一栋楼打出多个缺口。枪声会惊动行人。';
     const buttons=[['继续旅程',resume]];
@@ -2390,24 +2043,36 @@ export async function startGame(models, stage) {
     paper('月塘来信',runtime.job?'投递已暂停':'旅途小憩',txt,buttons);
   }
   $id('hold-btn').onclick=pauseRide;
-  function home(){
+  function resetJourney() {
     arsenal.reset();
     loop727.leave();
-    resume();endJob();restoreRainScene();closePanels();clearPhotoSpotCamera();$id("action-toast").classList.remove("show");clearBuildingHighlight();clearNavRoute();runtime.flyToState=null;
+    resume();
+    if (runtime.job) endJob();
+    else clearNavRoute();
+    restoreRainScene();
+    closePanels();
+    clearPhotoSpotCamera();
+    clearBuildingHighlight();
+    $id('action-toast').classList.remove('show');
+    runtime.flyToState = null;
+  }
+  function home(){
+    resetJourney();
     coverEl.style.display='';coverEl.classList.remove('entering','hidden');
     document.body.classList.remove('hud-hidden');uiHidden=false;parkAssist=false;parkUi(performance.now());
     if(location.hash)try{history.replaceState(null,'',location.pathname+location.search)}catch{}
-    document.querySelectorAll('#cover-vehicles button').forEach(b=>b.classList.toggle('active',b.dataset.veh===activeVehicle.userData.type));
     refreshCover();coverEl.scrollTop=0;
   }
   let firstCampusFrame=true;
   function startJourney(){
-    arsenal.reset();
-    loop727.leave();
-    $id("action-toast").classList.remove("show");
-    resume();closePanels();endJob();restoreRainScene();clearNavRoute();clearBuildingHighlight();clearPhotoSpotCamera();
-    runtime.lastReceipt=null;runtime.flyToState=null;player.pitch=-.06;player.lean=player.steer=0;
-    runtime.ridingPov='chase';runtime.isMounted=true;teleportTo(DATA.landmarks[0]);setMode(4);snapCameraBehindPlayer();
+    resetJourney();
+    runtime.lastReceipt = null;
+    player.pitch = -.06;
+    runtime.ridingPov = 'chase';
+    // teleportTo places the vehicle and resets steering, suspension and camera.
+    runtime.camMode = 4;
+    runtime.isMounted = true;
+    teleportTo(DATA.landmarks[0]);
     coverEl.classList.add('hidden');
     if(firstCampusFrame){
       coverEl.classList.add('entering');
@@ -2416,33 +2081,58 @@ export async function startGame(models, stage) {
     }
 
     updateAtmosphere();
-    const r=roads[runtime.journey];
-    if(runtime.journey==='bus')loop727.boardAt(0);
-    if (r) missions.startMission(r);
-    lastT=performance.now();lastMinimapMs=0;
+    if (runtime.journey === 'bus') loop727.boardAt(0);
+    else missions.startMission();
+    lastT = performance.now();
   }
   $id('btn-start').onclick=startJourney;
-  $id('visit').onclick=()=>{
-    if($id('visit').dataset.venue==='gym')setIndoorViewpoint(324,205,-Math.PI/2);
-    else setIndoorViewpoint(362,48,0);
-    closePanels();clearPhotoSpotCamera();clearBuildingHighlight();clearNavRoute();
-    stopHorizontal(player);
+  const visit = $id('visit'), promptToast = $id('prompt-toast');
+  visit.onclick = () => {
+    if (visit.dataset.venue === 'gym') setIndoorViewpoint(324, 205, -Math.PI / 2);
+    else setIndoorViewpoint(362, 48, 0);
+    closePanels();
+    clearBuildingHighlight();
+    clearNavRoute();
   };
+
+  function updateProximityPrompt() {
+    const { x, y } = player;
+    const { isMounted, camMode, job, currentIndoorVenue, cinemaActive, spotCamLock, spotCamTransition } = runtime;
+    const roaming = !job && camMode !== 1 && camMode !== 3;
+    let entrance = '';
+    if (roaming && !walking.armed && !currentIndoorVenue && !cinemaActive && !spotCamLock && !spotCamTransition) {
+      const library = Math.hypot(x - 358, y - 28);
+      const gym = Math.min(Math.hypot(x - 286, y - 205), Math.hypot(x - 330, y - 169));
+      if (library <= 18 && standing('library')) entrance = 'lib';
+      else if (gym <= 18 && standing('hero_gymnasium')) entrance = 'gym';
+    }
+    if (visit.hidden !== !entrance) visit.hidden = !entrance;
+    if (entrance && visit.dataset.venue !== entrance) {
+      visit.dataset.venue = entrance;
+      visit.textContent = entrance === 'lib' ? '进入图书馆 · 读信' : '进入体育馆 · 投篮';
+    }
+
+    let message = '';
+    if (roaming && !entrance && !runtime.activePhotoSpot) {
+      if (!isMounted) {
+        const sport = activeVehicle.userData.type === 'sport';
+        const distance = Math.hypot(x - activeVehicle.position.x, y + activeVehicle.position.z);
+        if (distance < (sport ? 2.35 : 4.5)) message = sport ? '靠近车门后按 F 上车' : '按 F 骑上车辆';
+      } else if ((standing('library') && Math.hypot(x - 362, y - 28) < 15) ||
+          (standing('hero_gymnasium') && (Math.hypot(x - 289, y - 205) < 14 || Math.hypot(x - 330, y - 169) < 14))) {
+        message = '按 F 下车，可直接步行进入场馆内部';
+      }
+      if (message && isMobileDevice) message = isMounted ? '点「下车」可步行进馆' : '点「上车」继续骑行';
+    }
+    if (message && promptToast.textContent !== message) promptToast.textContent = message;
+    promptToast.classList.toggle('show', !!message);
+  }
   function tickInterface(now){
     $id('return-view').hidden=!(runtime.spotCamLock||runtime.spotCamTransition)||!!guide.selectedBuilding;
     const m=$id('t-mount'),label=runtime.camMode===3?'下降':runtime.isMounted?'下车':'上车';if(!doorTransit&&m.textContent!==label)m.textContent=label;
     const brake=$id('t-brake'),action=runtime.camMode===3?'上升':runtime.camMode===2?'跳跃':'刹车';if(brake.textContent!==action)brake.textContent=action;
     if(runtime.job)rideProgress(now);
-    const libraryDist=Math.hypot(player.x-358,player.y-28),gymDist=Math.min(Math.hypot(player.x-286,player.y-205),Math.hypot(player.x-330,player.y-169));
-    const visit=$id('visit'), lib=libraryDist<gymDist;
-    visit.hidden=!standing(lib?'library':'hero_gymnasium')||walking.armed||!!runtime.job||!!currentIndoorVenue||runtime.cinemaActive||!!runtime.spotCamLock||!!runtime.spotCamTransition||runtime.camMode===1||runtime.camMode===3||Math.min(libraryDist,gymDist)>18;
-    if(!visit.hidden){
-      visit.dataset.venue=lib?'lib':'gym';visit.textContent=lib?'进入图书馆 · 读信':'进入体育馆 · 投篮';
-      $id('prompt-toast').classList.remove('show');
-    }
-
-    if(runtime.job||runtime.camMode===3||runtime.camMode===1||runtime.activePhotoSpot)$id('prompt-toast').classList.remove('show');
-    if(isMobileDevice&&$id('prompt-toast').classList.contains('show'))$id('prompt-toast').textContent=runtime.isMounted?'点「下车」可步行进馆':'点「上车」继续骑行';
+    updateProximityPrompt();
     if(guide.route && runtime.activeNavPath.length){
       const last=runtime.activeNavPath[runtime.activeNavPath.length-1], d=Math.hypot(player.x-last[0],player.y-last[1]);
       if(d<6&&guide.route.startName==='当前位置'&&runtime.camMode!==1&&runtime.camMode!==3){
@@ -2476,7 +2166,7 @@ export async function startGame(models, stage) {
   document.addEventListener('click',e=>{
     if(!e.target.closest('#ground-observe,#bic-observe,#go-close')&&e.target.closest('button')&&document.activeElement.tagName==='BUTTON')document.activeElement.blur();
   });
-  refreshCover();closePanels();
+  closePanels();
 
   $id('import-view').onclick=()=>{
     const v=prompt('粘贴另一位同学复制的视角码');
@@ -2488,8 +2178,6 @@ export async function startGame(models, stage) {
   updateAtmosphere();
   updatePovButton();
   const qp = new URLSearchParams(window.location.search);
-  // Removed cover journeys do not reopen from older URLs. Their records are deliberately untouched.
-  if(['lake','books'].includes(qp.get('tour')||qp.get('journey')||qp.get('route')))runtime.journey='free';
   const paints=[
     ['赤霞红','#bd1d24'],['月光银','#d3d6db'],['松石青','#18817e'],
     ['靛海蓝','#164ea0'],['暮金橙','#ee8621'],['曜石黑','#242735']
@@ -2594,9 +2282,8 @@ export async function startGame(models, stage) {
     $id('rear10').setAttribute('aria-pressed',String(enabled));
     showActionToast(enabled?'跑车驾驶舱后视镜已开启 · V 切换视角':'驾驶舱后视镜已关闭',2100);
   };
-  const loadedVehicle=vehicleFromSaved(qp.get("veh"))??vehicleFromSaved(getLocal('vehicle.pick'));
-  if(loadedVehicle&&loadedVehicle!==activeVehicle.userData.type)swapActiveVehicleType(loadedVehicle);
-  if(loadedVehicle)document.querySelectorAll("#cover-vehicles .pick-btn").forEach(x=>x.classList.toggle("active",x.dataset.veh===loadedVehicle));
+  const loadedVehicle = vehicleFromSaved(qp.get('veh')) ?? vehicleFromSaved(savedVehicle);
+  if (loadedVehicle && loadedVehicle !== activeVehicle.userData.type) swapActiveVehicleType(loadedVehicle);
   updatePovButton();
   if (qp.get("season") && Object.hasOwn(SEASON_META,qp.get("season"))) setSeason(qp.get("season"));
   if (qp.get("hour")) {
@@ -2639,14 +2326,7 @@ export async function startGame(models, stage) {
     door:doorTransit?{phase:doorTransit.phase,progress:doorTransit.time/doorTransit.duration,angle:doorTransit.angle,side:doorTransit.side,enter:doorTransit.in,reduced:doorTransit.short}:null,
     doorAngles:activeVehicle.userData.carDoors?.map(d=>d.rotation.y)??[],
     doorAvatar:doorTransit?walkRig.position.toArray():null,
-    springStage:runtime.job?.r.spring?springStop()[3]:null,
-    springTarget:runtime.job?.r.spring?runtime.job.r.points[runtime.job.cursor].slice(0,2):null,
-    rainStage:runtime.job?.r.rain?runtime.job.rain.stage:null,
-    rainBranch:runtime.job?.r.rain?runtime.job.rain.branch:null,
-    rainTarget:runtime.job?.r.rain?runtime.job.rain.path[runtime.job.rain.index].slice(0,2):null,
-    bagOrder:runtime.job?.r.bag?[...missions.bagMemory.done]:null,
-    bagCurrent:runtime.job?.r.bag?missions.bagMemory.target:null,
-    bagWaypoint:runtime.job?.r.bag?runtime.job.bag.path[runtime.job.bag.index]?.slice():null,
+    ...missions.stats(),
   });
   window.__setCampusPose = (x, y, yaw, spd = 0) => {
     clearPhotoSpotCamera();

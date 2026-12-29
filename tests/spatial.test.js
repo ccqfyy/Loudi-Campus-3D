@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createStreets } from '../src/world/streets.js';
 import { indexBuildings, indexRoads, indexTrees } from '../src/systems/spatial.js';
 
 test('padded cells cover rotated corners, cell boundaries and negative coordinates', () => {
@@ -36,4 +37,18 @@ test('road index includes shoulders and zero length segments', () => {
   assert.deepEqual(near(-59.1, -23, 3.1), [roads[0]]);
   assert.deepEqual(near(27, 32, 3.1), [roads[1]]);
   assert.deepEqual(near(0, -78), []);
+});
+
+test('vehicle and grass queries share the road footprint with different shoulders', () => {
+  const { isOnPavedRoad } = createStreets({ DATA: {
+    internal_roads: [{ pts: [[-20, 0], [5, 0]], w: 10 }],
+    osm_roads: [{ pts: [[32, 32], [32, 32]], w: 4 }],
+  } });
+  assert.ok(isOnPavedRoad(-10, 5.2));
+  assert.ok(!isOnPavedRoad(-10, 6));
+  assert.ok(isOnPavedRoad(-10, 6, 3.1));
+  assert.ok(!isOnPavedRoad(10, 5));
+  assert.ok(isOnPavedRoad(10, 5, 3.1));
+  assert.ok(!isOnPavedRoad(29, 32));
+  assert.ok(isOnPavedRoad(29, 32, 3.1));
 });

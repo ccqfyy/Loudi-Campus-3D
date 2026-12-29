@@ -5,7 +5,7 @@ export function createSession() {
     camMode: 4, ridingPov: 'chase', isMounted: true,
     activePhotoSpot: null, spotCamLock: null, spotCamTransition: null,
     cinemaActive: false, recordSize: null, groundObservation: null,
-    activeNavPath: [], flyToState: null,
+    activeNavPath: [], flyToState: null, currentIndoorVenue: null,
     journey: 'free', panel: '', job: null, lastReceipt: null, assists: true, storageOK: true,
   };
 }

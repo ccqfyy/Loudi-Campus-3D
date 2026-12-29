@@ -13,8 +13,6 @@ export function createPanels({ $id, modal, atlas, pressStart, inPause, drawMinim
     if (mapWrap.parentNode !== document.body) document.body.insertBefore(mapWrap, $id('prompt-toast'));
     $id('floating-nav').appendChild($id('nav-banner'));
     document.querySelectorAll('#dock button').forEach(b => b.setAttribute('aria-expanded', 'false'));
-    $id('lm-chips').classList.add('collapsed');
-    $id('lm-arrow').textContent = '▸';
   }
   function openPanel(id) {
     const was = runtime.panel;
@@ -55,7 +53,6 @@ export function createPanels({ $id, modal, atlas, pressStart, inPause, drawMinim
 
   function bind() {
     $id('atlas-guide').appendChild($id('guide-search-wrap'));
-    $id('atlas-places').append(...Array.from($id('lm-chips').children));
     document.querySelector('.atlas-x').onclick = closePanels;
     ['atlas-btn', 'lens-btn', 'mobile-panel-toggle'].forEach(id => ($id(id).onclick = () => openPanel(id)));
     $id('pd-close').onclick = closePanels;

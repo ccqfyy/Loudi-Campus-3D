@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export function createBus({
-    scene, camera, showActionToast, crash12, formatHourLabel, exportPostcardPng, trailPts, csMat,
+    scene, camera, showActionToast, crash12, formatHourLabel, exportPostcardPng, resetTrail, csMat,
     player, playBell, updateAtmosphere, setMode, snapCameraBehindPlayer, teleportTo, clearNavRoute,
     clearBuildingHighlight, clearPhotoSpotCamera, $id, getLocal, putLocal, release, closePanels,
     paper, resume, home, startJourney, leaveRainBus,
@@ -12,8 +12,6 @@ export function createBus({
    * https://github.com/mamunur-ynu/ynu-bus-tracker-app    车辆和到站信息同步
    * https://github.com/zhipengGui/cqu-campus-3d           校车跟拍、走偏重算
    * https://github.com/mrdoob/three.js/blob/dev/examples/webgl_geometry_extrude_splines.html  弧长采样和前视相机
-   * https://github.com/nedcut/flyrace                     最佳成绩同场回放
-   * https://github.com/yoonmax/stryde                     分段用时与采样插值
    */
   const loop727=(()=>{
     const V=THREE.Vector3, pi=Math.PI, TAU=pi*2;
@@ -288,7 +286,7 @@ export function createBus({
       runtime.isMounted=true;runtime.ridingPov='chase';setMode(4);runtime.activeVehicle.visible=false;
       onboard=true;view=0;rate=1;requested=false;legs=0;tripStart=i;
       $id('ride727').hidden=false;document.body.classList.add('on727');
-      runtime.rideMotionBlur=0;trailPts.length=0;arrive(i,true);runtime.lastMinimapMs=0;
+      runtime.rideMotionBlur=0;resetTrail();arrive(i,true);
       root.visible=true;
     }
     function leave(){
@@ -296,7 +294,7 @@ export function createBus({
       drag=null;orbit=tilt=idle=0;onboard=false;runtime.activeVehicle.visible=true;requested=false;
       document.body.classList.remove('on727');$id('ride727').hidden=true;
       runtime.chaseSmoothFov=54;camera.fov=54;camera.updateProjectionMatrix();player.pitch=-.06;
-      player.speed=player.vx=player.vy=0;trailPts.length=0;
+      player.speed=player.vx=player.vy=0;resetTrail();
     }
     function alight(){
       const st=stationData[index],[x,y,yaw]=st.drop;
@@ -308,9 +306,9 @@ export function createBus({
     }
     function tick(dt){
       const delta=dt*(onboard?rate:1);
-      const waitingHere=!onboard&&runtime.job?.r.rain&&['board','reboard'].includes(runtime.job.rain.stage);
+      const waitingHere=!onboard&&runtime.job?.r.rain&&['board','reboard'].includes(runtime.job.stage);
       if(waitingHere){
-        const i=runtime.job.rain.board;
+        const i=runtime.job.board;
         if(index!==i||s!==stationData[i].s||dwell<=0)arrive(i,true);
       }else if(dwell>0)dwell=Math.max(0,dwell-delta);
       else{

@@ -57,7 +57,11 @@ with sync_playwright() as pw:
           const deliverAt = (x, y) => { window.__setCampusPose(x,y,0); press('KeyE'); };
           if (!el('economy').checked) el('economy').click();
           document.querySelector('[data-veh=yellow]').click();
+          document.querySelector('#cover [data-season=winter]').click();
+          expect(state().observationEnvironment.season==='winter', 'season selection');
           select('springpost');
+          expect(state().observationEnvironment.season==='spring' &&
+                 document.querySelector('#cover [data-season=winter]').disabled, 'spring season locked');
           start();
           for (let i=0;i<4 && el('cover').classList.contains('entering');i++) await frame();
           expect(!el('cover').classList.contains('entering') && __renderStats().triangles>0, 'rendered campus');
@@ -68,8 +72,15 @@ with sync_playwright() as pw:
                  'weapon controls stay inactive during a delivery');
           press('KeyE');
           expect(state().springStage==='park', 'spring park');
+          window.__setCampusPose(524,-56,0,3);
+          press('KeyE');
+          expect(state().springStage==='park', 'must stop before dismounting');
           deliverAt(524,-56);
           expect(state().springStage==='stamp' && state().mode===2 && state().gait, 'spring walk');
+          window.__setCampusPose(531,-56,0);
+          press('Backspace');
+          expect(state().springStage==='stamp' && state().mode===2 && state().x===524 &&
+                 state().springTarget[0]===531, 'rewind to the shore and keep next walking target');
           deliverAt(541,-56);
           expect(state().springStage==='bike', 'spring stamp');
           deliverAt(524,-56);
@@ -98,17 +109,33 @@ with sync_playwright() as pw:
               expect(!el('pause-screen').hidden && localStorage.getItem('yuetang.ride.2.rain.mark.ride')==='1', 'rain receipt');
             } else {
               expect(state().rainStage==='board' && state().mode===2, 'rain walk to bus stop');
+              deliverAt(364,10);
+              expect(!el('ride727').hidden && el('delivery').hidden, 'board at the library');
+              el('rail727').children[3].click();
+              el('exit727').click();
+              expect(state().rainStage==='reboard' && !el('delivery').hidden, 'alight early');
+              press('KeyE');
+              expect(!el('ride727').hidden, 'reboard at the same stop');
+              el('rail727').children[0].click();
+              el('exit727').click();
+              expect(state().rainStage==='deliver' && state().mode===2, 'walk from south gate');
+              deliverAt(276.8,-207);
+              expect(!el('pause-screen').hidden && localStorage.getItem('yuetang.ride.2.rain.mark.bus')==='1', 'bus receipt');
             }
             home();
             const now=state().observationEnvironment;
             expect(now.weather===before.weather && now.hour===before.hour, 'restore rain scene');
             console.log('FLOW rain ' + branch + ', home and restored weather OK');
           }
+          expect(el('best-time').textContent.includes('2/2'), 'both rain postmarks on cover');
           select('bag');
           start();
           expect(state().bagOrder.length===0 && state().bagCurrent===null && !el('bag-controls').hidden, 'empty bag');
           document.querySelector('[data-bag=L]').click();
           expect(state().bagCurrent==='L' && state().bagWaypoint, 'library selected');
+          window.__setCampusPose(352,26,0,2);
+          press('KeyE');
+          expect(state().bagOrder.length===0, 'must stop before delivering');
           deliverAt(352,26);
           expect(state().bagOrder.join('')==='L' && !el('pause-screen').hidden, 'library delivered');
           home();
@@ -131,6 +158,43 @@ with sync_playwright() as pw:
           console.log('FLOW bag start, route, deliver, saved code, reject duplicate, import, resume, complete, home OK');
 
           select('free');
+          start();
+          press('KeyM');
+          const map = el('minimap'), rect = map.getBoundingClientRect();
+          expect(!el('atlas').hidden && rect.width && rect.height, 'open atlas');
+          const click = new MouseEvent('click', {
+            clientX:rect.left + rect.width * (276.8 + 580) / 1320,
+            clientY:rect.top + rect.height * (340 + 210) / 590,
+          });
+          map.dispatchEvent(click);
+          // MouseEvent rounds its client coordinates to CSS pixels in Chromium.
+          expect(el('atlas').hidden &&
+                 Math.abs((state().x+580) / 1320 * rect.width - (click.clientX-rect.left)) < .01 &&
+                 Math.abs((340-state().y) / 590 * rect.height - (click.clientY-rect.top)) < .01,
+                 'teleport using scaled map coordinates');
+          el('lm-toggle').click();
+          const library = [...el('atlas-places').children].find(b => b.textContent==='新图书馆');
+          library.click();
+          await frame();
+          expect(el('atlas').hidden && !el('visit').hidden, 'library landmark');
+          el('visit').click();
+          await frame();
+          expect(__indoorState().venue==='library' && __indoorState().cardVisible, 'library card');
+          el('ic-views').children[1].click();
+          expect(state().x===369 && state().y===66, 'library window view');
+          el('ic-actions').children[3].click();
+          expect(__indoorState().letterOpen && el('letter-title').textContent.includes('冬'), 'winter letter');
+          press('Escape');
+          expect(!__indoorState().letterOpen && el('pause-screen').hidden, 'close letter');
+          __triggerIndoorAction('view_stands');
+          expect(__indoorState().venue==='gym' && state().y===221.5, 'gym stands view');
+          el('ic-actions').querySelector('.primary').click();
+          expect(__indoorState().attempts===1 && state().x===338, 'move to foul line and shoot');
+          el('exit-hall').click();
+          expect(state().mode===4 && !__indoorState().cardVisible, 'leave gym');
+          home();
+          console.log('FLOW map, landmarks, indoor views, letters, basketball OK');
+
           start();
           press('Digit2');
           const pos=state();
