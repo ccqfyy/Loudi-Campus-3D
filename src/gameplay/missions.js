@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { bagSites, validBag, decodeBag, encodeBag } from './mailbag.js';
+import { deliveries, springLegs, rainRoute, bagSites } from '../data/deliveries.js';
+import { validBag, decodeBag, encodeBag } from './mailbag.js';
 import { distanceTo, directionTo, nextWaypoint, readyToDeliver, setLeg } from './deliveryRoute.js';
 import { stopHorizontal } from '../core/state.js';
 import { distanceToSegment } from '../world/geometry.js';
@@ -11,35 +12,8 @@ export function createMissions({
   putLocal, refreshCover, release, paper, resume, home, startJourney,
 }, runtime) {
   const { runAStar, showPath, clearNavRoute } = guide;
-  const springPoints=[
-    [276.8,-220,'月塘街南门','letter'],
-    [276.8,-188],[277,-177],[283,-174],[304,-172],[320,-166],[338,-151],[346,-138],[348,-122],
-    [348,-95],[352,-89],[360,-87],[391,-87],[505,-87],[516,-78],[518,-64],[518,-56],
-    [524,-56,'学海湖西岸','park'],[531,-56],[536,-56],
-    [541,-56,'学海湖 · 湖心亭','stamp'],[536,-56],[531,-56],
-    [524,-56,'学海湖西岸','bike'],[518,-56],[518,-64],[516,-78],[505,-87],[391,-87],
-    [360,-87],[352,-87],[348,-76],[348,-24],[348,4],[350,10],
-    [352,26,'新图书馆南入口','lobby'],[362,48,'新图书馆阅览大厅','deliver']
-  ];
-  const springStops = springPoints.flatMap((point, i) => point[3] ? [i] : []);
-  const springStages={
-    letter:{title:'领一封信',tap:'领取春日信封',help:'带上未盖戳的信封，沿校内道路骑向学海湖。',range:3.1},
-    park:{title:'停在西岸',tap:'停车，步行上栈桥',help:'先沿金线到西岸，再步行穿过栈桥。',range:1.65},
-    stamp:{title:'盖亭章',tap:'在湖心亭盖章',help:'沿栈桥走进湖心亭，把亭章盖在信封上。',range:1.5},
-    bike:{title:'回岸取车',tap:'取车，骑往图书馆',help:'原路走回西岸停车点。',range:1.65},
-    lobby:{title:'到新图书馆',tap:'下车，进入阅览大厅',help:'骑到新图书馆南入口。',range:3.5},
-    deliver:{title:'送出回信',tap:'交信，领取春日邮戳',help:'盖过亭章的信已送抵，现在可以交信。',range:4}
-  };
+  const springLibrary = springLegs.at(-1).path.at(-1);
   let springCollected=getLocal("spring.postmark")==="1";
-  const rainBook=[362,48], rainDoor=[352,26],
-    rainMailbox=[276.8,-207],rainLibraryStop=2;
-  // Reuse the on-map library access, main road and the south gate approach.
-  // The postal interactions and rewards are narrative layers, not real signs.
-  const rainRoadRide=[rainDoor,[350,10],[348,4],[348,-24],[348,-73],[348,-95],
-    [348,-122],[346,-138],[338,-151],[320,-166],[304,-172]];
-  const rainRoadGate=[[304,-172],[283,-174],[277,-177],[276.8,-188],rainMailbox];
-  const rainMarks={ride:{label:'雨铃邮戳',receipt:'骑行 · 雨铃邮戳',body:'“刚过文化广场，有人在雨里摇了一下铃。我没看清是谁，但知道信已经快到了。”'},
-    bus:{label:'车窗邮戳',receipt:'727 · 车窗邮戳',body:'“一路上车窗都蒙着水汽。经过综合楼时，我在雾里画了一个月亮。南门见。”'}};
   const rainCollected={ride:getLocal('rain.mark.ride')==='1',bus:getLocal('rain.mark.bus')==='1'};
   const rainCount = () => Number(rainCollected.ride) + Number(rainCollected.bus);
   let rainSceneBefore=null;
@@ -89,11 +63,6 @@ export function createMissions({
   };
   $id('bag-import-code').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$id('bag-import').click()}});
   $id('bag-home-code').onclick=e=>e.target.select();
-  const roads = {
-    bag: { bag: true, reset: '回上次交信点' },
-    rainpost: { rain: true, reset: '回本段起点' },
-    springpost: { spring: true, reset: '回上一步' },
-  };
   const arrow = routeEl.querySelector('.direction svg');
   const hint = $id('stop-hint');
   const assist = $id('auto-turn');
@@ -117,7 +86,7 @@ export function createMissions({
   }
 
   function startMission() {
-    const r = roads[runtime.journey];
+    const r = deliveries[runtime.journey];
     if (!r) return;
     if (!marker) createMarker();
     runtime.job = { r };
@@ -190,14 +159,13 @@ export function createMissions({
 
   function showSpringStage() {
     const job = runtime.job;
-    const to = springStops[job.idx], from = springStops[job.idx - 1] ?? 0;
-    job.stage = springPoints[to][3];
-    const stage = springStages[job.stage];
-    setLeg(job, springPoints.slice(from, to + 1).map(p => p.slice(0, 2)), stage.range);
+    const { stage, path, reach, title, tap } = springLegs[job.idx];
+    job.stage = stage;
+    setLeg(job, path, reach);
     showLeg(.21, .84, job.idx > 0 && job.stage !== 'deliver');
-    showStop(job.idx + 1, springStops.length, stage.title);
+    showStop(job.idx + 1, springLegs.length, title);
     const motor = runtime.activeVehicle.userData.type === 'sport';
-    $id('spring-act').textContent = (motor ? stage.tap.replace('骑往', '前往') : stage.tap) + keyHint;
+    $id('spring-act').textContent = (motor ? tap.replace('骑往', '前往') : tap) + keyHint;
     $id('spring-act').hidden = true;
   }
 
@@ -205,7 +173,7 @@ export function createMissions({
     const job = runtime.job;
     if (job.r.bag) return bagProgress(now);
     const rain = job.r.rain;
-    const stage = rain ? rainStageMeta[job.stage] : springStages[job.stage];
+    const stage = rain ? rainRoute.stages[job.stage] : springLegs[job.idx];
     const dist = distanceTo(player, job.goal);
     const ready = readyToDeliver(runtime, dist);
     const target = nextWaypoint(runtime);
@@ -236,7 +204,10 @@ export function createMissions({
     if(action==='park'){
       // Park on shore. A compact car stays on the same approach; put the walker at the bridge centerline.
       setMode(2);
-      if(runtime.activeVehicle.userData.type==='sport'&&!hitsCollider(524,-56,.15)){player.x=524;player.y=-56;player.z=getGroundHeight(524,-56);}
+      const [x, y] = runtime.job.goal;
+      if (runtime.activeVehicle.userData.type === 'sport' && !hitsCollider(x, y, .15)) {
+        player.x = x; player.y = y; player.z = getGroundHeight(x, y);
+      }
       player.pitch=-.08;snapCameraBehindPlayer();
       showActionToast('车留在西岸 · 走过栈桥，到亭内盖章',3500);
     }
@@ -245,7 +216,7 @@ export function createMissions({
       showActionToast('亭章盖好了 · 原路步行返回西岸取车',4000);
     }
     if(action==='bike'){setMode(4);snapCameraBehindPlayer();showActionToast('下一站：新图书馆南入口',3500);}
-    if(action==='lobby'){setIndoorViewpoint(362,48,0);updateInteriorHUD();showActionToast('带盖戳信封走进大厅 · 现在可以交信',3500);}
+    if(action==='lobby'){setIndoorViewpoint(...springLibrary, 0);updateInteriorHUD();showActionToast('带盖戳信封走进大厅 · 现在可以交信',3500);}
     if(action==='deliver'){
       const first=!springCollected;
       springCollected=true;putLocal('spring.postmark','1');awardStamp('library');
@@ -263,15 +234,14 @@ export function createMissions({
   }
   $id('spring-act').onclick=springAction;
   function rewindSpring(){
-    const k = springStops[runtime.job.idx - 1] ?? 0;
-    const a = springPoints[k], b = springPoints[k + 1];
+    const { start: a, next: b } = springLegs[runtime.job.idx];
     release();
-    if(a[3]==='lobby')setIndoorViewpoint(362,48,0);
+    if(a[3]==='lobby')setIndoorViewpoint(...springLibrary, 0);
     else{
       const walk=a[3]==='park'||a[3]==='stamp';
       const yaw=Math.atan2(a[0]-b[0],b[1]-a[1]);
       if(walk)setIndoorViewpoint(a[0],a[1],yaw);
-      else{teleportTo({x:a[0],y:a[1],yaw,name:a[2]},true);setMode(4);}
+      else{teleportTo({x:a[0],y:a[1],yaw,name:a[2]}, { jobReset: true });}
     }
     player.vz=0;showSpringStage();rideProgress(performance.now());showActionToast('已回到上一步，已完成的邮路保留');
   }
@@ -280,18 +250,11 @@ export function createMissions({
     const prev=rainSceneBefore;rainSceneBefore=null;
     runtime.currentHour=prev.hour;$id('time-slider').value=runtime.currentHour;setWeather(prev.weather);
   }
-  const rainStageMeta={
-    pickup:{n:1,title:'图书馆 · 领取回信',help:'信封已经备好。决定骑行，还是搭 727 走一段。',reach:4.3},
-    square:{n:2,title:'文化广场 · 雨铃',help:'停稳后在广场留一声车铃。',reach:3.2,action:'留下一声车铃'},
-    board:{n:2,title:'新图书馆 · 727 站',help:'从图书馆南入口走到路边的新图书馆站。',reach:3.1,action:'在新图书馆站上车'},
-    reboard:{n:2,title:'回到 727 车上',help:'信还在。回到这站的下车点重新乘车。',reach:4,action:'从本站重新上车'},
-    deliver:{n:3,title:'月塘街南门 · 交回信',help:'沿指引到南门回信点。',reach:3,action:'交回信，领取邮戳'}
-  };
   function rainPose(p,next,mode){
     release();
     const yaw=next?Math.atan2(p[0]-next[0],next[1]-p[1]):0;
     if(mode===2)setIndoorViewpoint(p[0],p[1],yaw);
-    else{teleportTo({x:p[0],y:p[1],yaw,name:'雨天回信'},true);setMode(4);}
+    else{teleportTo({x:p[0],y:p[1],yaw,name:'雨天回信'}, { jobReset: true });}
     player.pitch=-.07;stopHorizontal(player); player.vz = 0;
     snapCameraBehindPlayer();updateInteriorHUD();
   }
@@ -300,12 +263,12 @@ export function createMissions({
     runtime.currentHour=12;$id('time-slider').value=12;setWeather('rain');
     for (const b of document.querySelectorAll('#weather-row .w-btn')) b.disabled = b.dataset.weather !== 'rain';
     runtime.job.branch = null;
-    rainPose(rainBook, null, 2);
-    rainLeg('pickup', [rainBook], 2, rainLibraryStop);
+    rainPose(rainRoute.pickup[0], null, 2);
+    rainLeg('pickup', rainRoute.pickup, 2, rainRoute.libraryStop);
   }
 
   function rainLeg(stage, path, mode, board = runtime.job.board) {
-    const job = runtime.job, meta = rainStageMeta[stage];
+    const job = runtime.job, meta = rainRoute.stages[stage];
     Object.assign(job, { stage, mode, board });
     setLeg(job, path, meta.reach);
     const picking = stage === 'pickup';
@@ -321,14 +284,14 @@ export function createMissions({
     if(!runtime.job?.r.rain||runtime.job.stage!=='pickup'||inPause()||runtime.panel||!readyToDeliver(runtime))return;
     const d=runtime.job;d.branch=branch;
     if(branch==='ride'){
-      rainPose(rainRoadRide[0],rainRoadRide[1],4);
-      rainLeg('square',rainRoadRide,4);
+      rainPose(rainRoute.ride[0],rainRoute.ride[1],4);
+      rainLeg('square',rainRoute.ride,4);
       showActionToast('回信已装好 · 沿金线前往文化广场',3300);
     }else{
-      const stop=runtime.loop727.point(runtime.loop727.stops[rainLibraryStop].s);
-      const path=[rainDoor,[352,18],[356,13],[stop.x,-stop.z]];
+      const stop=runtime.loop727.point(runtime.loop727.stops[rainRoute.libraryStop].s);
+      const path=[...rainRoute.toStation, [stop.x, -stop.z]];
       rainPose(path[0],path[1],2);
-      rainLeg('board',path,2,rainLibraryStop);
+      rainLeg('board',path,2,rainRoute.libraryStop);
       showActionToast('回信已装好 · 沿金线步行到 727 站',3300);
     }
   }
@@ -338,14 +301,14 @@ export function createMissions({
     stopForAction();
     if(d.stage==='square'){
       if(runtime.ambientOn)playBell(runtime.activeVehicle.userData.type);
-      rainLeg('deliver',rainRoadGate,4);
+      rainLeg('deliver',rainRoute.gate,4);
       showActionToast('已记下广场的车铃声 · 继续到南门',3600);
     }else if(d.stage==='board'||d.stage==='reboard'){
       routeEl.hidden=true;marker.visible=false;
       $id('rain-bus-note').hidden=false;
       runtime.loop727.boardAt(d.board);
     }else if(d.stage==='deliver'){
-      const kind=d.branch,mark=rainMarks[kind];
+      const kind=d.branch,mark=rainRoute.marks[kind];
       if(!mark)return;
       rainCollected[kind]=true;putLocal('rain.mark.'+kind,'1');
       runtime.lastReceipt=mark.receipt;endJob();
@@ -362,7 +325,7 @@ export function createMissions({
     const [x,y]=st.drop;
     $id('rain-bus-note').hidden=true;
     if(index===0){
-      const path=[[x,y],[276.8,-214],rainMailbox];rainPose(path[0],path[1],2);
+      const path=[[x,y], ...rainRoute.fromBus];rainPose(path[0],path[1],2);
       rainLeg('deliver',path,2);showActionToast('在南门正确下车 · 剩下一小段步行',3400);
     }else{
       runtime.job.station=st.name;
@@ -389,9 +352,7 @@ export function createMissions({
     const path = goal ? runAStar(x, y, ...goal) : [];
     const next = path.find(([u, v]) => Math.hypot(u - x, v - y) > 2);
     const yaw = next ? Math.atan2(x - next[0], next[1] - y) : 0;
-    teleportTo({ x, y, yaw, name: previous?.name ?? '月塘街南门' }, true);
-    setMode(4);
-    snapCameraBehindPlayer();
+    teleportTo({ x, y, yaw, name: previous?.name ?? '月塘街南门' }, { jobReset: true });
     // Teleportation can redirect a blocked checkpoint to the nearest road.
     bagPlan(player.x === x && player.y === y ? path : undefined);
   }
@@ -399,7 +360,7 @@ export function createMissions({
     const job = runtime.job, goal = bagSites[bagMemory.target]?.p;
     raw ??= goal ? runAStar(player.x, player.y, ...goal) : [];
     const path = raw.filter((a,i) => !i || Math.hypot(a[0]-raw[i-1][0], a[1]-raw[i-1][1]) > .12);
-    setLeg(job, path, 3.8, goal);
+    setLeg(job, path, job.r.reach, goal);
     job.routeError = !!goal && path.length < 2 && distanceTo(player, goal) > job.reach;
     job.nextPlan = performance.now() + 1700;
     showLeg(.2, .87);

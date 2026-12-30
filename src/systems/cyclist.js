@@ -138,7 +138,7 @@ export function createCyclist({ scene, crash12, glowSprites, player, mergeSolidV
       const a=crash12.make('bar',pole.position.x,-187);
       a.hinge=hinge;a.pole=pole;arms.push({s,hinge,a});
     }
-    return time=>{
+    return ()=>{
       const dusk=Math.min(1,runtime.lastAtmoSnapshot.lampIntensity/2.35);
       pools.visible=dusk>.04;material.opacity=dusk*(runtime.currentWeather==='rain'?.43:.27);
       const vx=runtime.activeVehicle.position.x,vy=-runtime.activeVehicle.position.z;

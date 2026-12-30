@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { enterMode } from '../src/core/travel.js';
 import { createSession, relocatePlayer, stopHorizontal } from '../src/core/state.js';
 import { createRoadAnchors } from '../src/systems/roadAnchors.js';
 import { encodeBag, decodeBag, validBag } from '../src/gameplay/mailbag.js';
@@ -60,4 +61,28 @@ test('gear and engine speed change together at each shift point', () => {
     assert.equal(gearForSpeed(kmh), gear);
     assert.equal(engineRpm(kmh), 920 + kmh * ratio);
   }
+});
+
+test('switching travel modes keeps parking, motion and camera state consistent', () => {
+  const s = createSession();
+  s.player = {z:1, vx:6, vy:4, speed:7};
+  s.ridingPov = 'fpv';
+  s.parkAssist = true;
+  assert.ok(enterMode(s, 3, 1));
+  assert.equal(s.player.z, 10);
+  assert.equal(s.isMounted, true);
+  assert.equal(s.parkAssist, false);
+  assert.equal(s.player.speed, 0);
+  enterMode(s, 2, .2);
+  assert.equal(s.player.z, .2);
+  assert.equal(s.isMounted, false);
+  enterMode(s, 1, 4);
+  assert.equal(s.isMounted, false);
+  assert.equal(s.ridingPov, 'fpv');
+  enterMode(s, 4, .5, true);
+  assert.equal(s.isMounted, true);
+  assert.equal(s.ridingPov, 'chase');
+  assert.equal(s.player.z, .5);
+  assert.equal(enterMode(s, 99, 0), false);
+  assert.equal(s.camMode, 4);
 });

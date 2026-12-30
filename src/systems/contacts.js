@@ -155,7 +155,7 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
       b.flying=cp.y>floor(cp.x,-cp.z)+.52;
       b.ageOnFloor=b.flying?0:b.ageOnFloor+1/90;
     }
-    function separate(a,b){
+    function separate(a){
       const hit=box(a.x,a.y,.32);
       if(hit&&Math.abs(hit.z-a.base)<1.4){
         a.x+=hit.depth*hit.nx;a.y+=hit.depth*hit.ny;
@@ -166,7 +166,7 @@ export function createContacts({ npcList, getGroundHeight, parkNeighbourhood, pa
       if(!b.level){
         const t=b.time,step=1-Math.exp(-t*6.8),dist=.19+b.speed*.28;
         const slide=b.slide*ease(t,.12,.78);
-        a.x=b.startX+b.ux*step*dist+b.slideX*slide;a.y=b.startY+b.uy*step*dist+b.slideY*slide;separate(a,b);
+        a.x=b.startX+b.ux*step*dist+b.slideX*slide;a.y=b.startY+b.uy*step*dist+b.slideY*slide;separate(a);
         a.phase+=dt*(t<.56?13:4);a.walk=1-ease(t,.28,.76);
         b.stumble=ease(t,0,.09)*(1-ease(t,.16,.72));
         if(t>.81)b.ready=true;

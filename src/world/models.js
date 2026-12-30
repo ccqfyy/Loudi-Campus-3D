@@ -25,7 +25,9 @@ function createInstancedBatcher() {
     dummy.rotation.set(rotX, rotY, 0);
     dummy.scale.set(sx, sz, sy);
     dummy.updateMatrix();
-    lists[key].push(dummy.matrix.clone());
+    const transform = dummy.matrix.clone();
+    lists[key].push(transform);
+    return transform;
   }
 
   function addRecessedFacade(p0, p1, z0, floors, floorH, bays, opts = {}) {
@@ -55,23 +57,23 @@ function createInstancedBatcher() {
 
     for (let fl = 0; fl < floors; fl++) {
       const fz = z0 + fl * floorH;
-      push(wallKey, mx - nx * (recess * 0.35), my - ny * (recess * 0.35), fz + spandrelH * 0.5, len, recess * 0.72, spandrelH, ang);
+      push(wallKey, mx - nx * (recess * 0.35), my - ny * (recess * 0.35), fz + spandrelH * 0.5, len, recess * 0.72, spandrelH, ang).facadePanel = true;
       const seat61=lists[wallKey].at(-1);
       if (beltCourse) {
-        push("whiteBox", mx + nx * 0.05, my + ny * 0.05, fz + spandrelH - 0.03, len + 0.08, 0.16, 0.10, ang);
+        push("whiteBox", mx + nx * 0.05, my + ny * 0.05, fz + spandrelH - 0.03, len + 0.08, 0.16, 0.10, ang).facadePanel = true;
       }
       for (let bi = 0; bi <= bays; bi++) {
         const px = p0[0] + tx * (bi * bayW);
         const py = p0[1] + ty * (bi * bayW);
         const pw = (bi === 0 || bi === bays) ? pierW * 0.5 : pierW;
         const offT = bi === 0 ? pierW * 0.25 : (bi === bays ? -pierW * 0.25 : 0);
-        push(wallKey, px + tx * offT - nx * (recess * 0.35), py + ty * offT - ny * (recess * 0.35), fz + spandrelH + winH * 0.5, pw, recess * 0.72, winH + 0.04, ang);
+        push(wallKey, px + tx * offT - nx * (recess * 0.35), py + ty * offT - ny * (recess * 0.35), fz + spandrelH + winH * 0.5, pw, recess * 0.72, winH + 0.04, ang).facadePanel = true;
       }
       for (let bi = 0; bi < bays; bi++) {
         const bx = p0[0] + tx * ((bi + 0.5) * bayW);
         const by = p0[1] + ty * ((bi + 0.5) * bayW);
         const lit = ((fl * 7 + bi * 13 + Math.round(bx)) % 5) < 2;
-        push(lit ? "winGlassLit" : "winGlass", bx - nx * recess, by - ny * recess, fz + spandrelH + winH * 0.5, winW + 0.04, 0.05, winH + 0.02, ang);
+        push(lit ? "winGlassLit" : "winGlass", bx - nx * recess, by - ny * recess, fz + spandrelH + winH * 0.5, winW + 0.04, 0.05, winH + 0.02, ang).facadePanel = true;
 
         const mX = bx - nx * (recess - 0.04), mY = by - ny * (recess - 0.04);
         push(frameKey, mX, mY, fz + spandrelH + winH * 0.5, 0.07, 0.09, winH, ang);
@@ -125,6 +127,10 @@ function createInstancedBatcher() {
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = (k === "terracottaBox" || k === "whiteBox" || k === "creamBox");
       im.receiveShadow = true;
+      // Only thin panels built along the facade tangent have outward +Z.
+      // Solid boxes sharing the same wall material keep their side faces.
+      if (mats.some(m => m.facadePanel)) im.facadePanels = Uint8Array.from(mats, m => +!!m.facadePanel);
+      if (k === 'mullion' || k === 'balconyRail' || k.startsWith('book')) im.userData.buildingKit6 = true;
       trackInstances(im, mats);
       parent.add(im);
       // setMatrixAt copies every transform into the instance buffer.
@@ -848,20 +854,17 @@ function buildCampusTreesAndProps(vegGrp, bldGrp, M, hitsBuildingOrEntrance, str
       const ang = Math.atan2(dy, dx);
       const bays = Math.max(2, Math.round(len / 3.8));
       const bLen = len / bays;
-      const midBay = Math.floor(bays / 2);
       for (let bi = 0; bi < bays; bi++) {
-        const mx0 = s.p0[0] + tx * ((bi + 0.5) * bLen), my0 = s.p0[1] + ty * ((bi + 0.5) * bLen);
-        const isTrackEastGate = (Math.abs(cx - 227) < 2 && s.name === "east" && (Math.abs(my0 - 138) < 3.6 || Math.abs(my0 - 166) < 3.0));
-        const isGate=(s.name===gateSide||cx===226&&s.name==="east")&&Math.abs((bi+.5)*bLen-len/2)<3.1;
+        const offset = (bi + 0.5) * bLen;
+        const mx = s.p0[0] + tx * offset, my = s.p0[1] + ty * offset;
+        const isGate = (s.name === gateSide || cx === 226 && s.name === "east") && Math.abs(offset - len / 2) < 3.1;
         const px = s.p0[0] + tx * (bi * bLen), py = s.p0[1] + ty * (bi * bLen);
         pushBox("fencePost", px, py, h * 0.5, 0.11, 0.11, h, ang);
         if (isGate) {
           // Overhead gate header bar at z=3.2m
-          const mx = s.p0[0] + tx * ((bi + 0.5) * bLen), my = s.p0[1] + ty * ((bi + 0.5) * bLen);
           pushBox("fencePost", mx, my, 3.2, bLen, 0.10, 0.10, ang);
           continue;
         }
-        const mx = s.p0[0] + tx * ((bi + 0.5) * bLen), my = s.p0[1] + ty * ((bi + 0.5) * bLen);
         // Top, mid, bottom horizontal crossbeams
         pushBox("fencePost", mx, my, h - 0.06, bLen, 0.07, 0.07, ang);
         pushBox("fencePost", mx, my, h * 0.5, bLen, 0.06, 0.06, ang);

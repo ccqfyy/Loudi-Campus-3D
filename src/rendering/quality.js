@@ -22,14 +22,16 @@ export function chooseInitialQuality({software, mobile, memory, cores}) {
 // should not lower quality. Resolution recovers more slowly than it falls.
 export function createFrameBudget() {
   let count, elapsed, slow, fast, cooldown;
+  let promotionDelay = 0, spareMs = 0;
   function reset(delay = 900) {
-    count = elapsed = slow = fast = 0;
+    count = elapsed = slow = fast = spareMs = 0;
     cooldown = delay;
   }
   reset();
 
-  function sample(ms, tier, scale, flight = false) {
+  function sample(ms, tier, scale, flight = false, ceiling = tier) {
     if (!(ms > 0)) return;
+    promotionDelay = Math.max(0, promotionDelay - Math.min(ms, 100));
     if (cooldown > 0) {
       cooldown -= ms;
       return;
@@ -49,17 +51,32 @@ export function createFrameBudget() {
       if (scale > floor) return { scale: Math.max(floor, +(scale - (severe ? .2 : .1)).toFixed(2)) };
       if (!flight && tier !== 'low') {
         // Do not jump back to a higher pixel count when switching presets.
+        promotionDelay = 30000;
         return { tier: filmTier(tier) ? 'medium' : 'low', scale };
       }
-    } else if (spare && elapsed < 4500 && scale < 1) {
       return;
-    } else {
-      reset(0);
-      if (spare && scale < 1) {
-        reset(1800);
-        return { scale: Math.min(1, +(scale + .05).toFixed(2)) };
-      }
     }
+    const duration = elapsed;
+    const headroom = spare && elapsed / count < 20;
+    count = elapsed = slow = fast = 0;
+    // Keep evaluating slow frames in short windows even during recovery.
+    if (spare && scale < 1) {
+      spareMs += duration;
+      if (spareMs < 4500) return;
+      reset(1800);
+      return { scale: Math.min(1, +(scale + .05).toFixed(2)) };
+    }
+    // Recover one tier only after sustained headroom at full resolution.
+    // A failed promotion must not trigger a cycle of expensive shader switches.
+    const canPromote = tier === 'low' ? ceiling === 'medium' || ceiling === 'high'
+      : tier === 'medium' && ceiling === 'high';
+    if (!flight && canPromote && !promotionDelay && headroom) {
+      spareMs += duration;
+      if (spareMs < 12000) return;
+      reset(1800);
+      return { tier: tier === 'low' ? 'medium' : 'high', scale: .8 };
+    }
+    reset(0);
   }
   return { reset, sample };
 }

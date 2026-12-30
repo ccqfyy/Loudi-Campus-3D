@@ -13,7 +13,7 @@ import { buildCampus } from './world/campus.js';
 import { createElevation } from './world/elevation.js';
 import { pointInPoly2D, distToPolyEdge } from './world/geometry.js';
 import { mountAll, loadCourier8 } from './world/glb.js';
-import { buildGrass } from './world/grass.js';
+import { createGrass } from './world/grass.js';
 import { createLightsAndPaths } from './world/lights.js';
 import * as MOD from './world/models.js';
 import { createStreets } from './world/streets.js';
@@ -23,11 +23,11 @@ import { buildVegetation } from './world/vegetation.js';
 import { createAtmosphere, SEASON_META } from './rendering/atmosphere.js';
 import { batchCampus } from './rendering/batching.js';
 import { createEconomyMaterials } from './rendering/economy.js';
-import { makeGlowTexture } from './rendering/glow.js';
 import * as TEX from './rendering/materials.js';
 import { mergeSolidVertexColored, mergeVehicleGeometry } from './rendering/merge.js';
 import { createPostFx } from './rendering/postFx.js';
-import { QUALITY_PRESETS, filmTier, chooseInitialQuality, createFrameBudget } from './rendering/quality.js';
+import { filmTier, chooseInitialQuality } from './rendering/quality.js';
+import { createQualitySettings } from './rendering/qualitySettings.js';
 import { createReflections } from './rendering/reflections.js';
 import { installShaders } from './rendering/shaders.js';
 import { createVehicleRenderer } from './rendering/vehicles.js';
@@ -43,7 +43,9 @@ import { createCyclist } from './systems/cyclist.js';
 import { createParking, parkBoxDepth, PARK_MAX } from './systems/parking.js';
 import { indexBuildings, indexTrees } from './systems/spatial.js';
 import { createTraffic } from './systems/traffic.js';
-import { createVehiclePhysics, FIXED_DT, SPORT_BOOST_MAX } from './systems/vehiclePhysics.js';
+import { createTravelView } from './systems/travelView.js';
+import { createTravelControls } from './core/travel.js';
+import { createVehiclePhysics, FIXED_DT } from './systems/vehiclePhysics.js';
 import { createWalking } from './systems/walking.js';
 import { createWeather } from './systems/weather.js';
 
@@ -76,8 +78,7 @@ export async function startGame(models, stage) {
     get lastMainSceneTriangles() { return lastMainSceneTriangles; }, set lastMainSceneTriangles(value) { lastMainSceneTriangles = value; },
     get skyDome() { return skyDome; },
     get filmTier() { return filmTier; },
-    get currentQuality() { return currentQuality; },
-    get rideMotionBlur() { return rideMotionBlur; }, set rideMotionBlur(value) { rideMotionBlur = value; },
+    get currentQuality() { return quality.tier; },
     get clearWater5() { return clearWater5; },
     get windFlagsMesh() { return windFlagsMesh; },
     get glowSprites() { return glowSprites; },
@@ -90,7 +91,6 @@ export async function startGame(models, stage) {
     get contactShadowIM() { return contactShadowIM; },
     get player() { return player; },
     get activeVehicle() { return activeVehicle; },
-    get parkAssist() { return parkAssist; },
     get boostHeld() { return keys.ShiftLeft || keys.ShiftRight; },
     get parkNear() { return parkNear; }, set parkNear(value) { parkNear = value; },
     get doorTransit() { return doorTransit; },
@@ -106,9 +106,8 @@ export async function startGame(models, stage) {
     get lastAtmoSnapshot() { return atmosphere.snapshot; },
     get options10() { return options10; },
     get audioCtx() { return audioCtx; }, set audioCtx(value) { audioCtx = value; },
-    get previewScale() { return previewScale; },
+    get previewScale() { return quality.scale; },
     get pedalPhase() { return vehiclePhysics.pedalPhase; },
-    get chaseSmoothFov() { return chaseSmoothFov; }, set chaseSmoothFov(value) { chaseSmoothFov = value; },
   };
 
   const $id=id=>document.getElementById(id);
@@ -136,21 +135,28 @@ export async function startGame(models, stage) {
   };
   let renderer;
   try{renderer=new THREE.WebGLRenderer({antialias:!economyOption.checked && chooseInitialQuality(device) === "high", preserveDrawingBuffer:false,powerPreference:"high-performance"})}
-  catch(err){
+  catch{
     document.getElementById('load-note').textContent='无法启动 3D 画面。请用启用硬件加速的 Edge、Chrome 或 Safari 打开。';
     const bt=document.getElementById('btn-start');bt.disabled=false;bt.firstElementChild.textContent='重新尝试';bt.onclick=()=>location.reload();
     return;
   }
 
-  // Allocate the drawing buffer once the quality budget is known.
+  let validPreviousFrame = false, contextLosses = 0, contextUnavailable = false;
   Object.assign(renderer.domElement.style,{width:'100%',height:'100%'});
   renderer.domElement.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
-    const toast=document.getElementById('action-toast');
+    contextLosses++;
+    contextUnavailable = true;
+    validPreviousFrame = false;
+    const toast = $id('action-toast');
     toast.textContent='图形资源不足，正在尝试恢复画面。若没有恢复，请重新打开文件。';
     toast.classList.add('show');
   });
-  renderer.domElement.addEventListener('webglcontextrestored',()=>{applyQualityTier('low',true);showActionToast('已恢复至流畅画质')});
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    contextUnavailable = false;
+    applyQualityTier('low', true);
+    showActionToast('已恢复至流畅画质');
+  });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputEncoding = THREE.sRGBEncoding;
@@ -188,7 +194,7 @@ export async function startGame(models, stage) {
     pendingEnv10=setTimeout(()=>{if(!renderer.getContext().isContextLost())refreshEnvReflection(zenith,sky,sun,ground,fixed,night)},235);
   }
   function refreshEnvReflection(zenithHex, skyHex, sunGlowHex, groundHex, sunDir, nightMix) {
-    if (currentQuality === 'low') return;
+    if (quality.tier === 'low') return;
     pmremGen ??= new THREE.PMREMGenerator(renderer);
     const pano = TEX.createEnvPanoramaTexture(zenithHex, skyHex, sunGlowHex, groundHex, sunDir, nightMix);
     const next = pmremGen.fromEquirectangular(pano);
@@ -227,69 +233,16 @@ export async function startGame(models, stage) {
   const sunLight = sunCascades[0].light;
   function setSunCascades(totalIntensity, colorHex) {
     for (let i = 0; i < sunCascades.length; i++) {
-      sunCascades[i].light.visible = currentQuality !== 'low' || i === 0;
-      sunCascades[i].light.intensity = totalIntensity * (currentQuality === 'low' ? 1 : [.67,.24,.09][i]);
+      sunCascades[i].light.visible = quality.tier !== 'low' || i === 0;
+      sunCascades[i].light.intensity = totalIntensity * (quality.tier === 'low' ? 1 : [.67,.24,.09][i]);
       sunCascades[i].light.color.setHex(colorHex);
     }
   }
 
-  const frameLimit=Math.min(renderer.capabilities.maxTextureSize, renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE));
-  const softGpu=(()=>{try{
-    const gl=renderer.getContext(),e=gl.getExtension('WEBGL_debug_renderer_info');
-    return e && /swiftshader|llvmpipe|software rasterizer/i.test(gl.getParameter(e.UNMASKED_RENDERER_WEBGL));
-  }catch{return false}})();
-  const defaultQuality = chooseInitialQuality({ ...device, software: softGpu });
-  const frameBudget = createFrameBudget();
-  let currentQuality = economyOption.checked ? 'low' : defaultQuality;
-  let userPickedQuality = economyOption.checked;
-  function computeEffectiveDpr(cfg) {
-    const large=cfg===QUALITY_PRESETS.uhd||cfg===QUALITY_PRESETS.qhd;
-    const raw=large?cfg.dprCap:Math.min(window.devicePixelRatio||1,cfg.dprCap);
-    const cssArea = Math.max(1, window.innerWidth * window.innerHeight);
-    const budgetDpr = Math.sqrt((cfg.maxPixels || 2304000) / cssArea);
-    const limit=frameLimit/Math.max(innerWidth,innerHeight,1);
-    return Math.min(raw, budgetDpr+1e-9,limit,softGpu&&currentQuality==="low"?.66:3);
-  }
-  let previewScale = 1;
-  function applyRenderSize(){
-    const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
-    const rw=runtime.recordSize?.w??w,rh=runtime.recordSize?.h??h;
-    const nativeDpr = computeEffectiveDpr(QUALITY_PRESETS[currentQuality]);
-    // Preserve readability on small screens. The HUD stays at CSS resolution.
-    const lowerLimit = Math.min(nativeDpr, 300 / Math.min(w, h));
-    const dpr = runtime.recordSize ? 1 : Math.max(lowerLimit, nativeDpr * previewScale);
-    if(renderer.getPixelRatio()!==dpr||renderer.domElement.width!==Math.floor(rw*dpr)||renderer.domElement.height!==Math.floor(rh*dpr)){
-      // One sizing operation; avoid allocating the intermediate full-size buffer.
-      renderer.setDrawingBufferSize(rw,rh,dpr);
-    }
-    const qEl=document.getElementById('quality-label');
-    if(qEl)qEl.textContent=QUALITY_PRESETS[currentQuality].label+' · '+renderer.domElement.width+' × '+renderer.domElement.height;
-    if(camera.aspect!==rw/rh){camera.aspect=rw/rh;camera.updateProjectionMatrix();}
-  }
-  applyRenderSize();
-  function resetPreviewScale() {
-    previewScale = 1;
-    frameBudget.reset();
-    applyRenderSize();
-  }
-  function adaptQuality(gap) {
-    if (runtime.recordSize || document.hidden) return;
-    if (runtime.activePhotoSpot && !runtime.cinemaActive) {
-      if (previewScale !== 1) resetPreviewScale();
-      return;
-    }
-    if (userPickedQuality && currentQuality !== 'low') return;
-    const change = frameBudget.sample(gap, currentQuality, previewScale, runtime.cinemaActive);
-    if (!change) return;
-    if (change.tier) {
-      applyQualityTier(change.tier, true, change.scale);
-      showActionToast('已自动切换到' + QUALITY_PRESETS[currentQuality].label + '画质，可在设置里手动调整');
-    } else {
-      previewScale = change.scale;
-      applyRenderSize();
-    }
-  }
-  let qualityGodRayScale = QUALITY_PRESETS[currentQuality].godRayScale;
+  const quality = createQualitySettings({
+    renderer, camera, economyOption, device, applyPreset, showActionToast,
+  }, runtime);
+  const { applyRenderSize, resetPreviewScale, applyQualityTier, frameLimit } = quality;
 
   let _actionToastTimer = null;
   function showActionToast(msg, ms = 2400) {
@@ -301,27 +254,8 @@ export async function startGame(models, stage) {
     _actionToastTimer = setTimeout(() => el.classList.remove("show"), ms);
   }
 
-  function applyQualityTier(tier, silent = false, scale = 1) {
-    if (tier === 'auto') {
-      tier = defaultQuality;
-      userPickedQuality = false;
-    } else if (!silent) {
-      userPickedQuality = true;
-    }
-    if (!Object.hasOwn(QUALITY_PRESETS,tier)) tier = "medium";
-    if (!silent) {
-      economyOption.checked = userPickedQuality && tier === 'low';
-      try {
-        localStorage.setItem('yuetang.ride.2.economy', economyOption.checked ? '1' : '0');
-      } catch {
-        // The current session still honors the selection.
-      }
-    }
-    currentQuality = tier;
-    previewScale = scale;
-    frameBudget.reset();
+  function applyPreset(tier, cfg) {
     const economy = tier === 'low';
-    document.body.classList.toggle('economy', economy);
     useEconomyMaterials(economy);
     skyDome.uniforms.uEconomy.value = economy;
     renderer.shadowMap.enabled = !economy;
@@ -330,24 +264,23 @@ export async function startGame(models, stage) {
       scene.environment = null;
       envRT?.dispose();
       envRT = null;
+      pmremGen?.dispose();
+      pmremGen = null;
     }
-    const cfg = QUALITY_PRESETS[tier];
-    qualityGodRayScale = cfg.godRayScale;
 
     renderer.shadowMap.type=tier==="low"?THREE.BasicShadowMap:THREE.PCFSoftShadowMap;
     renderer.shadowMap.needsUpdate=true;
-    if (typeof M !== 'undefined' && M.imUniforms) M.imUniforms.uImEnabled.value = (tier === 'low') ? 0.0 : 1.0;
-    if (typeof window.__syncGrassQuality === 'function') window.__syncGrassQuality(tier);
-    if (typeof window.__syncWakeQuality === 'function') window.__syncWakeQuality(tier);
-    if (typeof M !== 'undefined' && M.indoorReflUniforms) {
+    if (M.imUniforms) M.imUniforms.uImEnabled.value = (tier === 'low') ? 0.0 : 1.0;
+    grass.setQuality(tier);
+    if (economy) wake.clearWakePool();
+    if (M.indoorReflUniforms) {
       M.indoorReflUniforms.uIndoorReflQuality.value = filmTier(tier) ? 1.0 : (tier === 'medium' ? 0.5 : 0.25);
     }
-    if (typeof M !== 'undefined' && M.vegUniforms) {
+    if (M.vegUniforms) {
       M.vegUniforms.uVegWindAmp.value = tier === 'low' ? 0.35 : (tier === 'medium' ? 0.82 : 1.0);
       M.vegUniforms.uVegSSS.value     = tier === 'low' ? 0.55 : (tier === 'medium' ? 0.88 : 1.0);
     }
-    if (!filmTier(tier) && typeof postFx !== 'undefined') postFx.disposeRTs();
-    applyRenderSize();
+    if (!filmTier(tier)) postFx.disposeRTs();
     sunCascades.forEach((c, idx) => {
       const sz = cfg.csmSizes[idx];
       if (sz <= 0) {
@@ -367,12 +300,7 @@ export async function startGame(models, stage) {
       }
     });
 
-    document.querySelectorAll("#quality-row .q-btn").forEach(b => {
-      b.classList.toggle("active", b.dataset.quality === (userPickedQuality ? tier : "auto"));
-      b.setAttribute('aria-pressed',String(b.dataset.quality===(userPickedQuality ? tier : "auto")));
-    });
-    if (typeof updateAtmosphere === "function") updateAtmosphere();
-    if(!silent)showActionToast(document.getElementById("quality-label").textContent+((tier==='uhd'||tier==='qhd')?' · 如有卡顿可切回电影档':''));
+    updateAtmosphere();
   }
 
   const _shDir = new THREE.Vector3();
@@ -387,13 +315,13 @@ export async function startGame(models, stage) {
     const layer=light.shadow;
     if (!light.castShadow) return i === 0;
     // Keep the closest moving shadows at full rate on the cinematic tiers.
-    if (i === 0 && filmTier(currentQuality)) {
+    if (i === 0 && filmTier(quality.tier)) {
       layer.autoUpdate = true;
       return true;
     }
     const last=shadowCache[i],now=performance.now();
-    const stamp=[currentQuality,runtime.currentWeather,runtime.currentSeason,layer.mapSize.x].join('/');
-    const interval = i === 0 ? (currentQuality === 'low' ? 48 : 32) : (i === 1 ? 76 : 208);
+    const stamp=[quality.tier,runtime.currentWeather,runtime.currentSeason,layer.mapSize.x].join('/');
+    const interval = i === 0 ? (quality.tier === 'low' ? 48 : 32) : (i === 1 ? 76 : 208);
     const distance = i === 0 ? .32 : i === 1 ? 3.5 : 9;
     const update=!!focus||view!==camera||!layer.map||last.stamp!==stamp||last.map!==layer.map||
       Math.hypot(x-last.x,y-last.y)>distance||dir.dot(last.sun||dir)<.999995||
@@ -535,7 +463,7 @@ export async function startGame(models, stage) {
   const {
     glowSprites, glowPointsMat, glowPoints, godRayDefs, godRayMat, godRayIM, getGodRayStrength,
     updateGodRaysOrient, koiList, npcList, footways5,
-  } = createLightsAndPaths({ DATA, streets61, isMobileDevice, worldGrp, makeGlowTexture, hitsCollider });
+  } = createLightsAndPaths({ DATA, streets61, isMobileDevice, worldGrp, hitsCollider });
 
   const parking = createParking({
     buildingsAt, lakePts, getGroundHeight, hitsCollider, trafficDepth,
@@ -617,7 +545,6 @@ export async function startGame(models, stage) {
 
   const updateAudio=dt=>ambientSound?.tick(dt),wingbeat5=()=>ambientSound?.wing();
   window.__sound5=()=>ambientSound?.info()||{muted:true,activeNodes:0};
-  document.addEventListener('visibilitychange',()=>ambientSound?.mute(shouldMute()));
 
   const panels = createPanels({
     $id, modal, atlas, pressStart, inPause, drawMinimap: () => minimap.draw(), parkUi, release, renderer,
@@ -629,7 +556,7 @@ export async function startGame(models, stage) {
   }, runtime);
   const { toggleCinemaTour, updateCinemaCamera } = drone;
 
-  document.getElementById("btn-ambient").addEventListener("click", () => toggleAmbientAudio());
+  $id('btn-ambient').onclick = $id('sound5').onclick = () => toggleAmbientAudio();
   window.__ambientStats = () => ({
     glowCount: glowSprites.length,
     npcCount: npcList.length,
@@ -694,7 +621,7 @@ export async function startGame(models, stage) {
       if(pv.item12?.status)return;
       if(cam){
         const u=pv.mesh.position.x-cam.x,v=pv.mesh.position.z-cam.z;
-        const d=Math.hypot(u,v,cam.y),r=currentQuality==='low'?86:currentQuality==='medium'?132:170;
+        const d=Math.hypot(u,v,cam.y),r=quality.tier==='low'?86:quality.tier==='medium'?132:170;
         if(d>r+1.8*cam.y||u*forward.x+v*forward.z-cam.y*forward.y<d*cos-14)return;
       }
       const im = parkedTypeIMs[pv.type] || parkedTypeIMs.sport;
@@ -719,7 +646,7 @@ export async function startGame(models, stage) {
 
   // Player & State
   let uiHidden = false;
-  let bellTimer = 0, physAccum = 0;
+  let bellTimer = 0;
 
   const skidMarks = createSkidMarks(worldGrp);
   const { spawnSkidMark, updateSkidMarks } = skidMarks;
@@ -771,6 +698,7 @@ export async function startGame(models, stage) {
     polygonOffset: true, polygonOffsetFactor: -3,
   });
   const contactShadowIM = new THREE.InstancedMesh(csGeo, csMat, CS_TOTAL);
+  contactShadowIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   contactShadowIM.userData.noBatch = true;
   contactShadowIM.frustumCulled = false;
   const _csDummy = new THREE.Object3D();
@@ -786,113 +714,6 @@ export async function startGame(models, stage) {
   worldGrp.add(contactShadowIM);
   const wake = createWheelWake(worldGrp, runtime);
   const { updateWheelWake } = wake;
-
-  // =========================================================================
-  // 第三人称骑行镜头动力学与防穿墙回拉 (Adaptive FOV + Banking Roll + Anti-Clip)
-  // =========================================================================
-  let rideMotionBlur = 0.0;
-  let chaseSmoothFov = 54.0;
-  let chaseSmoothRoll = 0.0;
-  let chaseSafeArmDist = 5.55;
-  let chaseCamPulledIn = false;
-  const _chaseCamGoal = new THREE.Vector3();
-
-  const sportPosePrev={},sportPoseNow={},sportPose={},sportView={ready:false,yaw:0,z:0,fov:54,arm:5.55,hold:0,roll:0};
-  const sportEye=new THREE.Vector3(),sportHeading=new THREE.Quaternion();
-  const sportYawAxis=new THREE.Vector3(0,1,0);
-  const sportMix=(a,b,t)=>a+(b-a)*t;
-  const sportEase=(dt,rate)=>1-Math.exp(-rate*dt);
-  const sportYawDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
-  function resetSportPresentation(){
-    sportView.ready=false;sportPoseNow.x=NaN;
-  }
-  function saveSportPose(p){
-    p.x=player.x;p.y=player.y;p.z=player.z;p.yaw=player.yaw;
-    p.heave=vehiclePhysics.bumpZ;p.pitch=vehiclePhysics.totalPitch;p.slope=vehiclePhysics.slopePitch;
-    p.lean=player.lean;p.steer=player.steer;
-  }
-  function renderSportDrive(dt,fwd,turn,brake){
-    // Interpolation renders car, avatar and camera at the same timestamp. Physics and HUD stay authoritative.
-    const jump=!Number.isFinite(sportPoseNow.x)||Math.abs(sportPoseNow.x-player.x)+Math.abs(sportPoseNow.y-player.y)>.002||
-      Math.abs(sportYawDelta(sportPoseNow.yaw,player.yaw))>.005;
-    if(jump){
-      saveSportPose(sportPosePrev);saveSportPose(sportPoseNow);
-      sportView.ready=false;physAccum=0;
-    }
-    physAccum=Math.min(.10,physAccum+dt);
-    while(physAccum+1e-9>=FIXED_DT){
-      physAccum=Math.max(0,physAccum-FIXED_DT);saveSportPose(sportPosePrev);
-      vehiclePhysics.step(fwd,turn,brake);
-      saveSportPose(sportPoseNow);
-    }
-    const mix=Math.min(1,physAccum/FIXED_DT);
-    for(const k of ['x','y','z','heave','pitch','slope','lean','steer'])sportPose[k]=sportMix(sportPosePrev[k],sportPoseNow[k],mix);
-    sportPose.yaw=sportPosePrev.yaw+sportYawDelta(sportPosePrev.yaw,sportPoseNow.yaw)*mix;
-    const p=sportPose,v=sportView,isFpv=runtime.ridingPov==='fpv',speed=Math.hypot(player.vx,player.vy),reduce=motionPreference.matches;
-    activeVehicle.position.set(p.x,Math.max(0,p.z)+Math.max(-.025,p.heave*.58),-p.y);
-    activeVehicle.rotation.set(p.slope+(p.pitch-p.slope)*.63,p.yaw,p.lean);
-    activeVehicle.userData.steerPivot.rotation.y=p.steer;
-    // Four independently damped contact points, isolated from the eye transform.
-    const cy9=Math.cos(p.yaw),sy9=Math.sin(p.yaw);
-    for(const spin of activeVehicle.userData.carWheelSpins){
-      const wp=spin.parent.position,x=wp.x*1.36,z=wp.z*1.48;
-      const tx=p.x+x*cy9+z*sy9,ty=p.y+x*sy9-z*cy9;
-      const road=getGroundHeight(tx,ty)+(findSpeedBumpHit(tx,ty)>=0?.046:0);
-      const extension=road-activeVehicle.position.y+activeVehicle.rotation.x*z-p.lean*x;
-      wp.y+=(.239+THREE.MathUtils.clamp(extension/1.3,-.048,.029)-wp.y)*sportEase(dt,21);
-    }
-    MOD.updateVehicleRig(activeVehicle,p.steer,brake,vehiclePhysics.pedalPhase,bellTimer,player.speed,isFpv);
-    showSeatedDriver();
-    vehiclePhysics.sportBoosting = vehiclePhysics.canBoost(fwd, brake);
-    const base=isFpv?66:54;
-    if(!v.ready){
-      v.ready=true;v.yaw=p.yaw;v.z=p.z;v.fov=base;v.arm=cameraInput.chaseCamDist;v.hold=0;v.roll=0;
-    }
-    v.z+= (p.z-v.z)*sportEase(dt,10);
-    v.z=Math.max(p.z-.34,Math.min(p.z+.34,v.z));
-    v.yaw+=sportYawDelta(v.yaw,p.yaw)*sportEase(dt,isFpv?20:12);
-    v.yaw=p.yaw-Math.max(-.22,Math.min(.22,sportYawDelta(v.yaw,p.yaw)));
-    const speedShape=THREE.MathUtils.smoothstep(speed,5,SPORT_BOOST_MAX);
-    const target=base+(reduce?0:speedShape*(isFpv?5:11));
-    v.fov=reduce?base:v.fov+(target-v.fov)*sportEase(dt,3.5);
-    if(Math.abs(camera.fov-v.fov)>.012){camera.fov=v.fov;camera.updateProjectionMatrix();}
-    if(isFpv||doorTransit||runtime.activePhotoSpot){cameraInput.sweep.pitch=cameraInput.sweep.yaw=cameraInput.sweep.look=cameraInput.sweep.tilt=0;}
-    if(!walking.orbitDragging){
-      const restore=sportEase(dt,speed>1?6:4.9);
-      cameraInput.sweep.look*=1-restore;cameraInput.sweep.tilt*=1-restore;
-    }
-    cameraInput.sweep.yaw+=sportYawDelta(cameraInput.sweep.yaw,cameraInput.sweep.look)*sportEase(dt,19);
-    cameraInput.sweep.yaw=Math.atan2(Math.sin(cameraInput.sweep.yaw),Math.cos(cameraInput.sweep.yaw));
-    cameraInput.sweep.pitch+=(cameraInput.sweep.tilt-cameraInput.sweep.pitch)*sportEase(dt,17);
-    const viewYaw=v.yaw+cameraInput.sweep.yaw,sn=Math.sin(viewYaw),cs=Math.cos(viewYaw);
-    const inspection=Math.min(1,Math.abs(cameraInput.sweep.yaw)*1.75+Math.abs(cameraInput.sweep.pitch)*2);
-
-    if(isFpv){
-      // Stabilize to a road horizon; don't reuse the wheel-bump or body roll in the eye transform.
-      sportHeading.setFromAxisAngle(sportYawAxis,p.yaw);
-      sportEye.set(-.263,.829,.045).multiply(activeVehicle.scale).applyQuaternion(sportHeading);
-      camera.position.set(p.x+sportEye.x,v.z+sportEye.y+p.heave*.12,-p.y+sportEye.z);
-      const eyePitch=player.pitch+(reduce?0:p.slope*.32);
-      camera.lookAt(camera.position.x-sn*12,camera.position.y+Math.tan(eyePitch)*12,camera.position.z-cs*12);
-      chaseSmoothRoll=0;
-    }else{
-      const h=v.z+1.89+cameraInput.chaseCamDist*.12+cameraInput.sweep.pitch;
-      const safe=resolveSafeChaseCamDist(p.x,p.y,Math.max(v.z,p.z-.12),viewYaw,cameraInput.chaseCamDist,h);
-      if(safe<v.arm){v.arm=safe;v.hold=.11;}
-      else if(v.hold>0)v.hold=Math.max(0,v.hold-dt);
-      else v.arm+=(safe-v.arm)*sportEase(dt,5.2);
-      chaseSafeArmDist=v.arm;chaseCamPulledIn=cameraInput.chaseCamDist-v.arm>.25;
-      camera.position.set(p.x+sn*v.arm,v.z+1.89+v.arm*.12+cameraInput.sweep.pitch,-p.y+cs*v.arm);
-      const lead10=4*(1-inspection);
-      camera.lookAt(p.x-sn*lead10,v.z+THREE.MathUtils.lerp(1.42+player.pitch*2.2,.73,inspection),-p.y-cs*lead10);
-      const targetRoll=reduce?0:Math.max(-.018,Math.min(.018,-p.steer*.032*Math.min(1,speed/6)));
-      v.roll=reduce?0:v.roll+(targetRoll-v.roll)*sportEase(dt,7.5);
-      chaseSmoothRoll=v.roll;
-      if(Math.abs(v.roll)>.0003)camera.rotateZ(v.roll);
-    }
-    chaseSmoothFov=v.fov;
-    rideMotionBlur=0;
-  }
 
   const player = { x: DATA.landmarks[0].x, y: DATA.landmarks[0].y, z: 0, yaw: DATA.landmarks[0].yaw, pitch: -0.06, speed: 0, vx: 0, vy: 0, lean: 0, steer: 0, vz: 0 };
   let activeVehicle;
@@ -925,17 +746,13 @@ export async function startGame(models, stage) {
   });
   const pedestrian = createWalking({
     courier8, scene, camera, player, getGroundHeight, walkMaxArm, motionPreference, hitsCollider,
-    updatePovButton, showActionToast, clearPhotoSpotCamera: () => clearPhotoSpotCamera(),
+    updatePovButton: () => updatePovButton(), showActionToast, clearPhotoSpotCamera: () => clearPhotoSpotCamera(),
     drivingRestrictedHall, isWalkBlocked,
   }, runtime);
   const {
     walking, walkRig, walkerArms, walkerSpine, gait, gaitAngle,
-    setWalkCamera, stepWalkRig, resetWalkGait, switchWalkPov,
+    setWalkCamera, stepWalkRig, resetWalkGait,
   } = pedestrian;
-  function changeCurrentPov(){
-    if(runtime.camMode===2)switchWalkPov();else toggleRidingPov();
-  }
-
   let audioCtx = null;
   function playBell(type) {
     bellTimer = 0.65;
@@ -961,81 +778,13 @@ export async function startGame(models, stage) {
     } catch (e) {}
   }
 
-  function updatePovButton() {
-    const btn = document.getElementById("pov-btn");
-    const onFoot=runtime.camMode===2,car=activeVehicle.userData.type==='sport';
-    btn.style.display = (onFoot || runtime.camMode===4&&runtime.isMounted) ? "inline-block" : "none";
-    const label=onFoot?(walking.walkPov==="first"?"步行 · 第一人称":walking.walkEffective==="third"?"步行 · 第三人称":"步行 · 收近视角"):
-      runtime.ridingPov==="fpv"?(car?"驾驶舱视角":"第一人称"):"第三人称";
-    if(btn.textContent!==label)btn.textContent=label;
-    const direct=document.getElementById("walk-pov-direct"),mobile=document.getElementById("t-pov");
-    direct.hidden=!onFoot;
-    const directLabel=label+' [V]';if(direct.textContent!==directLabel)direct.textContent=directLabel;
-    const ml = walking.armed ? (walking.walkEffective === 'first' ? '第一人称' : '第三人称') : onFoot?(walking.walkPov==="first"?"步行·一人称":walking.walkEffective==="third"?"步行·三人称":"步行·收近"):"视角";
-    if(mobile.textContent!==ml)mobile.textContent=ml;
-    const modeButton=document.querySelector('[data-mode="4"]'),modeLabel=car?'驾车':'骑行';if(modeButton.textContent!==modeLabel)modeButton.textContent=modeLabel;
-  }
-  function toggleRidingPov(forcePov) {
-    if(runtime.camMode!==4&&!runtime.isMounted){
-      showActionToast('请先上车，再切换骑行视角。');return;
-    }
-    clearPhotoSpotCamera();
-    runtime.ridingPov = forcePov || (runtime.ridingPov === "chase" ? "fpv" : "chase");
-    if (runtime.camMode !== 4 && runtime.isMounted) setMode(4);
-    updatePovButton();
-    if (runtime.ridingPov === "fpv") {
-      player.pitch = activeVehicle.userData.type==="sport"?-.12:-.26;
-      camera.fov = 66;
-    } else {
-      player.pitch = -0.06;
-      camera.fov = 54;
-    }
-    camera.updateProjectionMatrix();
-    snapCameraBehindPlayer();
-  }
-  function setMode(m) {
-    if (m !== 2) runtime.weapons?.holster();
-    if (typeof clearPhotoSpotCamera === 'function') clearPhotoSpotCamera();
-    const insideHall=drivingRestrictedHall(player.x,player.y,player.z);
-    if (m === 4 && insideHall) {
-      runtime.isMounted=false;
-      const toast = document.getElementById("prompt-toast");
-      toast.textContent = "室内场馆请步行浏览，走出大门后可按 4 / G 骑车";
-      toast.classList.add("show");
-      setTimeout(() => toast.classList.remove("show"), 2000);
-      return;
-    }
-    const previous=runtime.camMode;runtime.camMode = m;
-    if(m!==2)walkRig.visible=false;
-    else if(previous!==2){walking.walkArm=0;walking.walkEffective='first';walking.walkCameraYaw=player.yaw;resetWalkGait();}
-    if (m === 4 && !runtime.isMounted) {
-      runtime.isMounted = true;
-      activeVehicle.position.set(player.x, 0, -player.y);
-      activeVehicle.rotation.y = player.yaw;
-    }
-    if(m!==4){stopHorizontal(player);vehiclePhysics.isDrifting=false;parkAssist=false}
-    if (m === 2){runtime.isMounted=false;player.z=getGroundHeight(player.x,player.y);}
-    if (m===4)player.z=getGroundHeight(player.x,player.y);
-    if(m===3)player.z=Math.max(10,player.z);
-    if(m!==4 && activeVehicle.userData.riderFpvGrp)activeVehicle.userData.riderFpvGrp.visible=false;
-    document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("active", Number(b.dataset.mode) === m));
-    const names = { 1: "1 环绕鸟瞰", 2: "步行探索", 3: "3 自由飞行", 4: activeVehicle.userData.type==="sport"?"驾车":"骑行" };
-    document.getElementById("mode-pill").textContent = names[m];
-    updatePovButton();
-  }
-
   document.querySelectorAll("#right-panel .s-btn").forEach(b => b.onclick = () => setSeason(b.dataset.season));
-  document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => Number(b.dataset.mode)===2?manualWalkMode():setMode(Number(b.dataset.mode)));
-  function manualWalkMode(){if(runtime.camMode===4&&runtime.isMounted&&activeVehicle.userData.type==="sport")toggleMountOrSwap();else setMode(2);}
   document.getElementById("time-slider").oninput = e => { runtime.currentHour = parseFloat(e.target.value); updateAtmosphere(); };
 
   function swapActiveVehicleType(type) {
-    parkAssist=false;
+    runtime.parkAssist=false;
     replaceActiveVehicle(type, activeVehicle.position, activeVehicle.rotation.y);
   }
-
-  document.getElementById("pov-btn").onclick = changeCurrentPov;
-  document.getElementById("walk-pov-direct").onclick = switchWalkPov;
 
   const minimap = createMinimap({
     DATA, minimapBuildings, lakePts, structures, canvas: $id('minimap'), atlas, openPanel, teleportTo,
@@ -1049,46 +798,26 @@ export async function startGame(models, stage) {
     places.append(button);
   }
 
-  function snapCameraBehindPlayer() {
-    resetSportPresentation();
-    if (runtime.camMode === 2) {
-      walking.walkCameraYaw = player.yaw;
-      setWalkCamera(0,true);stepWalkRig(0,0,0);
-    } else if (runtime.camMode === 4 && runtime.ridingPov === "fpv" && runtime.isMounted) {
-      if (camera.fov !== 66) { camera.fov = 66; camera.updateProjectionMatrix(); }
-      MOD.updateVehicleRig(activeVehicle, player.steer, false, vehiclePhysics.pedalPhase, bellTimer, player.speed, true);
-      activeVehicle.updateMatrixWorld();
-      const eyeW = (activeVehicle.userData.type==="sport"?new THREE.Vector3(-.263,.829,.045):new THREE.Vector3(0,1.38,.24)).applyMatrix4(activeVehicle.matrixWorld);
-      camera.position.copy(eyeW);
-      camera.lookAt(player.x - Math.sin(player.yaw) * 8.0, (activeVehicle.userData.type==="sport"?player.z+1.078:1.38) + Math.sin(player.pitch) * 8.0, -(player.y + Math.cos(player.yaw) * 8.0));
-    } else {
-      if (camera.fov !== 54) { camera.fov = 54; camera.updateProjectionMatrix(); }
-      camera.position.set(player.x + Math.sin(player.yaw)*5.55,player.z+2.55,-player.y+Math.cos(player.yaw)*5.55);
-      camera.lookAt(player.x - Math.sin(player.yaw) * 4.0, 1.35, -(player.y + Math.cos(player.yaw) * 4.0));
-    }
-  }
-
   const basketball = createBasketball({ worldGrp, awardStamp, player }, runtime);
   const { bballGrp, shootState, launchBasketballShot, updateBasketball } = basketball;
   const { updateInteriorHUD, openLetterModal, closeLetterModal } = createIndoorUI({
     $id, release, awardStamp, venueAt, setIndoorViewpoint, basketball,
     leaveVenue(id) {
       teleportTo(DATA.landmarks.find(l => l.id === id));
-      setMode(4);
     },
   }, runtime);
 
   function setIndoorViewpoint(x, y, yaw) {
-    runtime.isMounted = false;
     setMode(2);
     player.x = x; player.y = y; player.z = getGroundHeight(x, y); player.yaw = yaw; stopHorizontal(player);
     updateSunShadowFollow();
     snapCameraBehindPlayer();
   }
 
-  function teleportTo(lm,jobReset=false) {
+  function teleportTo(lm, { jobReset = false, chase = false } = {}) {
     if(runtime.job&&!jobReset)return;
-    clearPhotoSpotCamera();runtime.flyToState=null;closePanels();
+    runtime.flyToState = null;
+    closePanels();
     if (hitsCollider(lm.x, lm.y, getGroundHeight(lm.x, lm.y) + .15)) {
       const road = nearestRoad(lm.x, lm.y);
       if (road) lm = { ...lm, x: road.x, y: road.y };
@@ -1097,17 +826,9 @@ export async function startGame(models, stage) {
     player.steer = player.lean = 0;
     vehiclePhysics.isDrifting = false;
     vehiclePhysics.resetSuspension();
-    if (runtime.camMode === 1 || runtime.camMode === 3) {
-      runtime.isMounted = true;
-      runtime.camMode = 4;
-    }
     relocatePlayer(player, lm.x, lm.y, getGroundHeight(lm.x, lm.y), lm.yaw);
-    const insideTarget = drivingRestrictedHall(lm.x, lm.y, 0);
-    if(insideTarget){setMode(2)}else if(runtime.camMode===4){setMode(4)}
-    if (!insideTarget && runtime.camMode === 2 && !runtime.isMounted && lm.id !== "map") {
-      runtime.isMounted = true;
-      setMode(4);
-    }
+    const walk = drivingRestrictedHall(lm.x, lm.y, 0) || (runtime.camMode === 2 && lm.id === 'map');
+    setMode(walk ? 2 : 4, { alignVehicle: false, chase });
     if (runtime.isMounted) {
       activeVehicle.position.set(player.x,player.z,-player.y);
       activeVehicle.rotation.set(0, player.yaw, 0);
@@ -1122,38 +843,24 @@ export async function startGame(models, stage) {
   // Input Handling
   const keys = {};
 
-  function summonVehicle() {
-    if (drivingRestrictedHall(player.x, player.y, player.z)) {
-      const toast = document.getElementById("prompt-toast");
-      toast.textContent = "室内场馆请步行浏览，走出大门后按 G 召唤车辆";
-      toast.classList.add("show");
-      setTimeout(() => toast.classList.remove("show"), 2000);
-      return;
-    }
-    activeVehicle.position.set(player.x, 0, -player.y);
-    activeVehicle.rotation.y = player.yaw;
-    runtime.isMounted = true;
-    setMode(4);
-  }
-
   const pointer = installPointerControls({
-    renderer, player, walking, keys, $id, pressStart, inPause, showActionToast, playBell, setMode,
-    changeCurrentPov, toggleMountOrSwap, resetToMainRoad, pauseRide,
+    renderer, player, walking, keys, $id, pressStart, inPause, showActionToast, playBell, setMode: mode => setMode(mode),
+    changeCurrentPov: () => changeCurrentPov(), toggleMountOrSwap, resetToMainRoad, pauseRide,
     handleCanvasBuildingClick: event => guide.handleCanvasBuildingClick(event),
     clearPhotoSpotCamera: () => clearPhotoSpotCamera(),
   }, runtime);
   const { view: cameraInput } = pointer;
   function release() { pointer.release(); runtime.weapons?.release(); }
 
-  let parkAssist=false,parkLast=-Infinity,parkNear=null,parkReading=[];
+  let parkLast=-Infinity,parkNear=null,parkReading=[];
   const parkCells=[...document.querySelectorAll('[data-park]')];
   const parkBox=document.getElementById('parking-aid'),parkBtn=document.getElementById('park-toggle'),
         parkTouch=document.getElementById('t-park'),parkStatus=document.getElementById('park-status');
   const parkLive=()=>runtime.isMounted&&runtime.camMode===4&&activeVehicle.userData.type==='sport'&&!loop727.onboard
         &&!runtime.cinemaActive&&!pressStart()&&!inPause()&&!runtime.spotCamLock&&!runtime.spotCamTransition&&!doorTransit;
-  const stopSport=()=>{stopHorizontal(player); player.vz = 0;vehiclePhysics.isDrifting=false;physAccum=0;};
+  const stopSport=()=>{stopHorizontal(player); player.vz = 0;vehiclePhysics.isDrifting=false;travelView.resetPhysicsClock();};
   function parkUi(now){
-    const ready=parkLive(),open=ready&&parkAssist;
+    const ready=parkLive(),open=ready&&runtime.parkAssist;
     if(parkBtn.hidden===ready)parkBtn.hidden=parkTouch.hidden=!ready;
     if(parkBox.hidden===open){parkBox.hidden=!open;document.body.classList.toggle('park-open',open);}
     const label=String(open);
@@ -1182,8 +889,8 @@ export async function startGame(models, stage) {
   }
   function toggleParking(){
     if(!parkLive())return;
-    parkAssist=!parkAssist;parkLast=-Infinity;parkUi(performance.now());
-    showActionToast(parkAssist?'已挂泊车挡 · 前进或倒车时可小幅调整':'已退出泊车挡',1800);
+    runtime.parkAssist=!runtime.parkAssist;parkLast=-Infinity;parkUi(performance.now());
+    showActionToast(runtime.parkAssist?'已挂泊车挡 · 前进或倒车时可小幅调整':'已退出泊车挡',1800);
   }
   parkBtn.onclick=parkTouch.onclick=toggleParking;
 
@@ -1242,13 +949,13 @@ export async function startGame(models, stage) {
     }
     player.yaw=s.yaw;
     if(s.in){
-      player.x=s.x;player.y=s.y;player.z=s.z;runtime.isMounted=true;setMode(4);
-      chaseSafeArmDist=resolveSafeChaseCamDist(s.x,s.y,s.z,s.yaw,cameraInput.chaseCamDist,s.z+1.89+cameraInput.chaseCamDist*.12);
-      chaseSmoothFov=54;
+      player.x=s.x;player.y=s.y;player.z=s.z;setMode(4, { alignVehicle: false });
+      runtime.chaseSafeArmDist=resolveSafeChaseCamDist(s.x,s.y,s.z,s.yaw,cameraInput.chaseCamDist,s.z+1.89+cameraInput.chaseCamDist*.12);
+      runtime.chaseSmoothFov=54;
       if(s.short)snapCameraBehindPlayer();
     }else{
       player.x=s.post.x;player.y=s.post.y;player.z=s.post.z;player.pitch=-.08;
-      setMode(2);parkAssist=false;setWalkCamera(0,true);stepWalkRig(0,0,0);
+      setMode(2);setWalkCamera(0,true);stepWalkRig(0,0,0);
       showActionToast(s.side<0?'已从左侧下车':'左侧被挡，已从右侧下车');
     }
     parkUi(performance.now());
@@ -1278,7 +985,6 @@ export async function startGame(models, stage) {
         return;
       }
       const sign=hitsCollider(player.x-Math.cos(player.yaw)*1.4,player.y+Math.sin(player.yaw)*1.4,player.z+.1)?-1:1;
-      runtime.isMounted = false; stopHorizontal(player); vehiclePhysics.isDrifting = false;
       const tx=player.x-sign*Math.cos(player.yaw)*1.4,ty=player.y+sign*Math.sin(player.yaw)*1.4;
       if(!hitsCollider(tx,ty,player.z+.1)){player.x=tx;player.y=ty}
       setMode(2);
@@ -1305,77 +1011,27 @@ export async function startGame(models, stage) {
         player.x = activeVehicle.position.x;
         player.y = -activeVehicle.position.z;
         player.yaw = activeVehicle.rotation.y;
-        runtime.isMounted = true; setMode(4);
+        setMode(4, { alignVehicle: false });
       }
     }
   }
 
-  // === GPU-Driven Near-Field Instanced Grass (42m radius, 3,600 crossed blade tufts, 1 Draw Call) ===
-  const GRASS_MAX_COUNT = 3600;
-  const GRASS_RADIUS = 42.0;
-  const grassUniforms = {
-    uTime:       { value: 0.0 },
-    uPlayerPos:  { value: new THREE.Vector3(260, 0, 212) },
-    uGrassMask:  { value: null },
-    uMaskBounds: { value: new THREE.Vector4(-580, -225, 1280, 515) }, // minX, minY, spanX, spanY (campus coords)
-    uBaseColor:  { value: new THREE.Color(0x2d6b2b) },
-    uTipColor:   { value: new THREE.Color(0x76c74e) },
-    uSunDir:     { value: new THREE.Vector3(0.45, 0.78, 0.42).normalize() },
-    uFogColor:   { value: new THREE.Color(0xc8dcf0) },
-    uFogDensity: { value: 0.0014 },
-    uSunBright:  { value: 1.0 },
-  };
-
-  let grassIM;
-  const createGrass = () => buildGrass({ streets61, scene, DORM_BLDG_RECORDS, lakePts, bank6, TREE_EXCLUSION_BOXES, distToPolyEdge, GRASS_MAX_COUNT, GRASS_RADIUS, grassUniforms });
-
-  const GRASS_SEASON_PALETTE = {
-    spring: { base: 0x4b873e, tip: 0x86cf58 }, // 嫩绿
-    summer: { base: 0x2d692e, tip: 0x54a846 }, // 浓绿
-    autumn: { base: 0x7e6d30, tip: 0xd4b24e }, // 枯黄
-    winter: { base: 0x6d5f47, tip: 0xa69370 }, // 浅褐
-  };
-  window.__syncGrassQuality = (tier) => {
-    if (!grassIM && tier !== "low") grassIM = createGrass();
-    if (!grassIM) return;
-    if (tier === "low") {
-      grassIM.visible = false;
-      grassIM.count = 0;
-    } else if (tier === "medium") {
-      grassIM.visible = true;
-      grassIM.count = Math.floor(GRASS_MAX_COUNT / 2);
-    } else {
-      grassIM.visible = true;
-      grassIM.count = GRASS_MAX_COUNT;
-    }
-  };
-  window.__syncGrassSeason = (season, fogHex, fogDens) => {
-    const pal = GRASS_SEASON_PALETTE[season] || GRASS_SEASON_PALETTE.spring;
-    grassUniforms.uBaseColor.value.setHex(pal.base);
-    grassUniforms.uTipColor.value.setHex(pal.tip);
-    if (typeof fogHex === "number") grassUniforms.uFogColor.value.setHex(fogHex);
-    if (typeof fogDens === "number") grassUniforms.uFogDensity.value = fogDens;
-  };
+  const grass = createGrass({ streets61, scene, DORM_BLDG_RECORDS, lakePts, bank6, TREE_EXCLUSION_BOXES, distToPolyEdge });
 
   const atmosphere = createAtmosphere({
     renderer, scene, skyDome, sunOffsetVec, scheduleReflection, hemiLight, setSunCascades,
     updateSunShadowFollow, M, lotusGrp, windFlagMat, glowPointsMat, glowPoints, updateGodRaysOrient,
-    ginkgoCanopies, cherryCanopies, pMat, particleSys, csMat, grassUniforms,
+    ginkgoCanopies, cherryCanopies, pMat, particleSys, csMat, grass,
     lighting: {
       get envRT() { return envRT; },
       get lastEnvKey() { return lastEnvKey; },
       set lastEnvKey(value) { lastEnvKey = value; },
-      get qualityGodRayScale() { return qualityGodRayScale; },
+      get qualityGodRayScale() { return quality.preset.godRayScale; },
     },
   }, runtime);
   const { setSeason, updateAtmosphere } = atmosphere;
-  window.__syncGrassQuality(currentQuality);
-  window.__syncGrassSeason(runtime.currentSeason, SEASON_META[runtime.currentSeason].fog, SEASON_META[runtime.currentSeason].fogD);
   window.__grassAndPuddleStats = () => ({
-    grassVisible: Boolean(grassIM && grassIM.visible),
-    grassCount: grassIM ? grassIM.count : 0,
-    grassMaxCount: GRASS_MAX_COUNT,
-    grassRadius: GRASS_RADIUS,
+    ...grass.stats(),
     grassSeason: runtime.currentSeason,
     puddleCompiled: [
       Boolean(M.asphalt && M.asphalt.userData && M.asphalt.userData.roadPuddleCompiled),
@@ -1427,6 +1083,17 @@ export async function startGame(models, stage) {
       pedestrianContacts.sweep(dx, dy, dt);
       crash12.sweep(dx, dy, dt);
     },
+  }, runtime);
+
+  const travelView = createTravelView({
+    camera, cameraInput, player, keys, vehiclePhysics, pedestrian, motionPreference,
+    resolveSafeChaseCamDist, getGroundHeight, findSpeedBumpHit, isOnPavedRoad,
+    showSeatedDriver, advanceCarDoor, updateRideContactShadow,
+  }, runtime);
+  const { snapCameraBehindPlayer } = travelView;
+  const { setMode, updatePovButton, changeCurrentPov, toggleRidingPov, manualWalkMode, summonVehicle } = createTravelControls({
+    $id, camera, pedestrian, vehiclePhysics, getGroundHeight, drivingRestrictedHall,
+    clearPhotoSpotCamera: () => clearPhotoSpotCamera(), showActionToast, toggleMountOrSwap, snapCameraBehindPlayer,
   }, runtime);
 
   window.__vehiclePhysics = {
@@ -1549,10 +1216,8 @@ export async function startGame(models, stage) {
   const useEconomyMaterials = createEconomyMaterials(batchedStaticGrp, M);
   const { cyclePose, updateForecourt } = createCyclist({ scene, crash12, glowSprites, player, mergeSolidVertexColored }, runtime);
 
-  let lastT = performance.now(), validPreviousFrame=false;
-  let lastRenderedFrame=null,longestFrame=null,longFrames=0,contextLosses=0,contextUnavailable=false,nextDiagRefresh=0;
-  renderer.domElement.addEventListener("webglcontextlost",()=>{contextLosses++;contextUnavailable=true;validPreviousFrame=false;});
-  renderer.domElement.addEventListener("webglcontextrestored",()=>{contextUnavailable=false;});
+  let lastT = performance.now();
+  let lastRenderedFrame=null,longestFrame=null,longFrames=0,nextDiagRefresh=0;
   const frameMonitor = createFrameMonitor(renderer);
   const updateRideStatus = createRideStatus(player, DATA.landmarks, CAMPUS_BUILDINGS);
   const diagPanel=document.getElementById("frame-diagnostics"),diagLabel=document.getElementById("frame-diagnostics-text");
@@ -1562,7 +1227,7 @@ export async function startGame(models, stage) {
       +(p?`\n最长 ${Math.round(p.gap)} 毫秒，${p.mode}，镜头 (${p.x}, ${p.y}, ${p.z})\n湖面/雨天倒影：${p.reflection?"有":"无"}；上帧 CPU 更新 ${p.updateMs.toFixed(1)} / 绘制提交 ${p.submitMs.toFixed(1)} 毫秒`:"\n还没有记录到长帧。");
   }
   diagPanel.addEventListener("toggle",()=>{if(diagPanel.open)describeFrameDiagnostics();});
-  window.__frameDiagnostics=()=>({...frameMonitor.stats(),longFrames,contextLosses,longestFrame:longestFrame&&{...longestFrame},previewScale,...drone.diagnostics()});
+  window.__frameDiagnostics=()=>({...frameMonitor.stats(),longFrames,contextLosses,longestFrame:longestFrame&&{...longestFrame},previewScale:quality.scale,...drone.diagnostics()});
   function updateRideContactShadow(){
     // Update dynamic ground contact shadow under activeVehicle (instance 0)
     {
@@ -1577,7 +1242,6 @@ export async function startGame(models, stage) {
       _csDummy.scale.set((car?2.72:1.65) * shrink, 1, (car?4.52:2.72) * shrink);
       _csDummy.updateMatrix();
       contactShadowIM.setMatrixAt(0, _csDummy.matrix);
-      contactShadowIM.instanceMatrix.needsUpdate = true;
     }
   }
   function animate(now) {
@@ -1597,20 +1261,12 @@ export async function startGame(models, stage) {
     if(diagPanel.open&&now>=nextDiagRefresh){nextDiagRefresh=now+500;describeFrameDiagnostics();}
     const updateStart=performance.now();
     updateEnvironment(dt);
-    adaptQuality(gap);
+    quality.adaptQuality(gap);
 
     const nowSec = now * 0.001;
     M.waterMat.uniforms.uTime.value = nowSec;
     if (M.roadPuddleUniforms) M.roadPuddleUniforms.uRoadTime.value = nowSec;
     if (M.vegUniforms) M.vegUniforms.uVegTime.value = nowSec;
-    if (grassIM && grassIM.visible) {
-      grassUniforms.uTime.value = nowSec;
-      const gx = (runtime.camMode === 2 || runtime.camMode === 4) ? player.x : camera.position.x;
-      const gz = (runtime.camMode === 2 || runtime.camMode === 4) ? -player.y : camera.position.z;
-      grassUniforms.uPlayerPos.value.set(gx, 0, gz);
-      const dayLit = Math.max(0.28, Math.min(1.08, 0.32 + Math.max(0, Math.sin(((runtime.currentHour - 6.0) / 13.0) * Math.PI)) * 0.78));
-      grassUniforms.uSunBright.value = dayLit;
-    }
     windFlagMat.uniforms.uTime.value = nowSec;
     if (godRayIM.visible) godRayMat.uniforms.uTime.value = nowSec;
     if (glowPoints.visible) glowPointsMat.uniforms.uTime.value = nowSec;
@@ -1628,121 +1284,7 @@ export async function startGame(models, stage) {
     updateSkidMarks(dt);
     updateWheelWake(dt);
 
-    vehiclePhysics.sportBoosting=false;
-    if(doorTransit){resetSportPresentation();rideMotionBlur=0;physAccum=0;advanceCarDoor(dt);}
-    else if(loop727.onboard){rideMotionBlur=0;physAccum=0}
-    else if (runtime.camMode === 4 && runtime.isMounted) {
-      const vType = activeVehicle.userData.type || "sport";
-      activeVehicle.rotation.order = "YXZ";
-
-      if(vType==='sport'&&!runtime.cinemaActive){
-        renderSportDrive(dt,fwd,turn,brake);
-        updateRideContactShadow();
-      }else{
-        resetSportPresentation();
-      // Fixed 60Hz physics step accumulator (overdrive-city model)
-      physAccum = Math.min(0.1, physAccum + dt);
-      let onRoadNow = isOnPavedRoad(player.x, player.y);
-      while (physAccum >= FIXED_DT) {
-        physAccum -= FIXED_DT;
-        onRoadNow = vehiclePhysics.step(fwd, turn, brake);
-      }
-
-      const microBounce = Math.sin(vehiclePhysics.distTravelled * (onRoadNow ? 2.4 : 4.5)) * (onRoadNow ? 0.004 : 0.015) * Math.min(1, Math.abs(player.speed) / 4);
-      const totalPitch = vehiclePhysics.totalPitch;
-
-      activeVehicle.position.set(player.x, Math.max(0, player.z) + Math.max(-0.03, vehiclePhysics.bumpZ + microBounce), -player.y);
-      activeVehicle.rotation.set(totalPitch, player.yaw, player.lean);
-      activeVehicle.userData.steerPivot.rotation.y = player.steer;
-
-      const isFpv = runtime.ridingPov === "fpv";
-      MOD.updateVehicleRig(activeVehicle, player.steer, brake, vehiclePhysics.pedalPhase, bellTimer, player.speed, isFpv);
-      showSeatedDriver();
-
-      if (isFpv) {
-        if (camera.fov !== 66) { camera.fov = 66; camera.updateProjectionMatrix(); }
-        activeVehicle.updateMatrixWorld();
-        const eyeW = (vType==="sport"?new THREE.Vector3(-.263,.829,.045):new THREE.Vector3(0,1.38,.24)).applyMatrix4(activeVehicle.matrixWorld);
-        camera.position.copy(eyeW);
-        camera.lookAt(
-          player.x - Math.sin(player.yaw) * 8.0,
-          player.z + (vType==="sport"?1.078:1.38) + Math.sin(player.pitch + totalPitch * 0.9) * 8.0,
-          -(player.y + Math.cos(player.yaw) * 8.0)
-        );
-        camera.rotateZ(player.lean * 0.38);
-      } else {
-        const speedMag = Math.hypot(player.vx, player.vy);
-        // 1) Adaptive FOV smoothly widening with cycling speed (54 deg -> up to 61.5 deg)
-        const speedFrac = Math.min(1, Math.max(0, (speedMag - 1.5) / 12.5));
-        const targetFov = 54.0 + speedFrac * 7.5;
-        chaseSmoothFov += (targetFov - chaseSmoothFov) * Math.min(1, 5.5 * dt);
-        if (Math.abs(camera.fov - chaseSmoothFov) > 0.02) {
-          camera.fov = chaseSmoothFov;
-          camera.updateProjectionMatrix();
-        }
-        // 2) Anti-clipping camera pull-in (fast pull-in on obstacles, smooth recovery when clear)
-        const desiredH = player.z + 1.89 + cameraInput.chaseCamDist * 0.12;
-        const safeDist = resolveSafeChaseCamDist(player.x, player.y, player.z, player.yaw, cameraInput.chaseCamDist, desiredH);
-        const pullRate = safeDist < chaseSafeArmDist ? 22.0 : 5.2;
-        chaseSafeArmDist += (safeDist - chaseSafeArmDist) * Math.min(1, pullRate * dt);
-        chaseCamPulledIn = (cameraInput.chaseCamDist - chaseSafeArmDist) > 0.25;
-
-        const camDist = chaseSafeArmDist;
-        const camH = player.z + 1.89 + camDist * 0.12;
-        const cx = player.x + Math.sin(player.yaw) * camDist;
-        const cz = -player.y + Math.cos(player.yaw) * camDist;
-        _chaseCamGoal.set(cx, camH, cz);
-        const posLerp = chaseCamPulledIn ? Math.min(1, 18.0 * dt) : Math.min(1, 9.0 * dt);
-        camera.position.lerp(_chaseCamGoal, posLerp);
-        camera.lookAt(player.x - Math.sin(player.yaw) * 4.0, player.z + 1.42 + player.pitch * 2.2, -(player.y + Math.cos(player.yaw) * 4.0));
-
-        // 3) Smooth lateral camera banking / roll when turning at speed (subtle <= 4.5 deg)
-        const turnSpeedGain = Math.min(1, speedMag / 5.5);
-        const targetRoll = THREE.MathUtils.clamp(-player.steer * 0.145 * turnSpeedGain - player.lean * 0.12, -0.078, 0.078);
-        chaseSmoothRoll += (targetRoll - chaseSmoothRoll) * Math.min(1, 7.2 * dt);
-        if (Math.abs(chaseSmoothRoll) > 0.0005) camera.rotateZ(chaseSmoothRoll);
-      }
-      // Speed-driven radial motion blur factor for high-tier postFx composite
-      {
-        const spdNow = Math.hypot(player.vx, player.vy);
-        if (!runtime.cinemaActive) {
-        const targetBlur = (filmTier(currentQuality) && !runtime.activePhotoSpot)
-          ? Math.min(1, Math.max(0, (spdNow - 4.8) / 8.8))
-          : 0.0;
-        rideMotionBlur += (targetBlur - rideMotionBlur) * Math.min(1, 6.5 * dt);
-        }
-        if (rideMotionBlur < 0.001) rideMotionBlur = 0.0;
-      }
-      }
-    } else if (runtime.camMode === 2) {
-      rideMotionBlur = 0.0;
-      chaseSmoothRoll = 0.0;
-      chaseSmoothFov = 54.0;
-      MOD.updateVehicleRig(activeVehicle, 0, false, vehiclePhysics.pedalPhase, 0, 0, false);
-      pedestrian.advance(dt, fwd, turn, brake, keys.ShiftLeft || keys.ShiftRight);
-    } else if (runtime.camMode === 3) {
-      rideMotionBlur = 0.0;
-      chaseSmoothRoll = 0.0;
-      player.yaw += turn * 1.8 * dt;
-      const flySpd = 28.0;
-      player.x -= Math.sin(player.yaw) * fwd * flySpd * dt;
-      player.y += Math.cos(player.yaw) * fwd * flySpd * dt;
-      if (keys["Space"]) player.z += 16 * dt;
-      if (keys["ShiftLeft"]) player.z = Math.max(1.5, player.z - 16 * dt);
-      player.z = Math.max(2.0, player.z);
-      camera.position.set(player.x, player.z, -player.y);
-      camera.lookAt(player.x - Math.sin(player.yaw) * 10, player.z + Math.sin(player.pitch) * 10, -(player.y + Math.cos(player.yaw) * 10));
-    } else {
-      rideMotionBlur = 0.0;
-      chaseSmoothRoll = 0.0;
-      cameraInput.orbitAngle += turn * 0.9 * dt;
-      camera.position.set(
-        player.x + Math.sin(cameraInput.orbitAngle) * Math.cos(cameraInput.orbitPitch) * cameraInput.orbitDist,
-        Math.sin(cameraInput.orbitPitch) * cameraInput.orbitDist + 6,
-        -player.y + Math.cos(cameraInput.orbitAngle) * Math.cos(cameraInput.orbitPitch) * cameraInput.orbitDist
-      );
-      camera.lookAt(player.x, 4, -player.y);
-    }
+    travelView.advance(dt, fwd, turn, brake);
 
     if (particleSys.visible) {
       const posAttr = pGeo.attributes.position;
@@ -1768,7 +1310,7 @@ export async function startGame(models, stage) {
 
     const velocity = runtime.camMode === 2 ? Math.hypot(walking.walkDrive, walking.strafe) :
       runtime.camMode === 3 ? Math.abs(fwd) * 28 : Math.hypot(player.vx, player.vy);
-    updateRideStatus(now, velocity, vehiclePhysics.isDrifting, vehiclePhysics.sportBoosting, runtime.activePhotoSpot?.name || venue, currentQuality === 'low');
+    updateRideStatus(now, velocity, vehiclePhysics.isDrifting, vehiclePhysics.sportBoosting, runtime.activePhotoSpot?.name || venue, quality.tier === 'low');
 
     rainLines.visible=runtime.currentWeather==='rain'&&!(runtime.job?.r.rain&&runtime.currentIndoorVenue==='library');
     updateWeatherEffects(nowSec);
@@ -1781,13 +1323,14 @@ export async function startGame(models, stage) {
     updateSmartGuide(dt, nowSec);
     outdoors.update(dt,nowSec);
     if (!updateCinemaCamera(now)) updatePhotoSpotCamera(dt);
+    grass.update(nowSec, runtime, camera);
     skyDome.mesh.position.copy(camera.position);
     updateSunShadowFollow();
     minimap.update(now);
     parkUi(now);
     if(!loop727.onboard)tickInterface(now);
     streamScenery();
-    cyclePose(nowSec);updateForecourt(nowSec);
+    cyclePose(nowSec);updateForecourt();
     updateVehicleLights();
     if(activeVehicle.userData.type==='sport')activeVehicle.userData.sampleLight8(nowSec);
     const interior8=activeVehicle.userData.type==='sport'&&runtime.camMode===4&&runtime.isMounted&&runtime.ridingPov==='fpv'&&!doorTransit&&!runtime.activePhotoSpot&&!runtime.cinemaActive&&!loop727.onboard;
@@ -1800,19 +1343,15 @@ export async function startGame(models, stage) {
       reflection:clearWater5.stats.pass>0,mode:drone.recording?"航拍录制":runtime.cinemaActive?"航拍预览":"游玩",
       updateMs:submitStart-updateStart,submitMs:performance.now()-submitStart
     };
-    frameMonitor.sample(now, gap, lastRenderedFrame, currentQuality, lastMainSceneDrawCalls, lastMainSceneTriangles);
+    frameMonitor.sample(now, gap, lastRenderedFrame, quality.tier, lastMainSceneDrawCalls, lastMainSceneTriangles);
     drone.afterRender(now);
     if(firstCampusFrame){
       performance.mark("campus:first-frame");
       firstCampusFrame=false;
       coverEl.classList.remove('entering');
-      frameBudget.reset();
+      quality.resetTiming();
     }
   }
-
-  window.addEventListener("resize", () => {
-    applyRenderSize();
-  });
 
   const { clearPhotoSpotCamera, updatePhotoSpotCamera, exportPostcardPng, applyViewFromHash } = createPhotography({
     renderer, postFx, scene, camera, frameLimit, showActionToast, streamScenery, inPause, player,
@@ -1842,25 +1381,16 @@ export async function startGame(models, stage) {
     return { x: player.x, y: player.y, z: player.z, distMoved: road.distance };
   }
 
-  (function initQualityUI() {
-    document.querySelectorAll("#quality-row .q-btn").forEach(btn => {
-      btn.addEventListener("click", () => applyQualityTier(btn.dataset.quality));
-    });
-    // The cover can be used while the scene is still being assembled.
-    economyOption.addEventListener('change', () => applyQualityTier(economyOption.checked ? 'low' : 'auto'));
-    userPickedQuality = economyOption.checked;
-    applyQualityTier(userPickedQuality ? 'low' : defaultQuality, true);
-  })();
-
+  quality.connect();
   window.__setQualityTier = (tier) => applyQualityTier(tier, true);
   window.__getQualityState = () => ({
-    tier: currentQuality,
-    auto: !userPickedQuality,
+    tier: quality.tier,
+    auto: quality.automatic,
     dpr: renderer.getPixelRatio(),
-    dprCap: QUALITY_PRESETS[currentQuality].dprCap,
+    dprCap: quality.preset.dprCap,
     csmCast: sunCascades.map(c => c.light.castShadow),
     csmSizes: sunCascades.map(c => c.light.castShadow ? c.light.shadow.mapSize.x : 0),
-    godRayScale: qualityGodRayScale,
+    godRayScale: quality.preset.godRayScale,
     godRayVisible: godRayIM.visible,
     interiorMappingEnabled: M.imUniforms ? (M.imUniforms.uImEnabled.value > 0.5) : false,
     interiorMappingNight: M.imUniforms ? M.imUniforms.uImNight.value : 0,
@@ -1870,15 +1400,15 @@ export async function startGame(models, stage) {
   window.__postFxStats = () => postFx.stats();
   window.__cyclingFeelStats = () => ({
     fov: +camera.fov.toFixed(2),
-    rollDeg: +(THREE.MathUtils.radToDeg(chaseSmoothRoll)).toFixed(2),
+    rollDeg: +(THREE.MathUtils.radToDeg(runtime.chaseSmoothRoll)).toFixed(2),
     targetArmDist: +cameraInput.chaseCamDist.toFixed(2),
-    safeArmDist: +chaseSafeArmDist.toFixed(2),
-    camPulledIn: chaseCamPulledIn,
-    motionBlur: +rideMotionBlur.toFixed(3),
+    safeArmDist: +runtime.chaseSafeArmDist.toFixed(2),
+    camPulledIn: runtime.chaseCamPulledIn,
+    motionBlur: +runtime.rideMotionBlur.toFixed(3),
     ...wake.stats(),
     treeObstacles: camTreeObstacles.length,
     railObstacles: camRailObstacles.length,
-    quality: currentQuality,
+    quality: quality.tier,
   });
   window.__testRideCamera = (opts = {}) => {
     if (typeof opts.x === "number") player.x = opts.x;
@@ -1896,8 +1426,7 @@ export async function startGame(models, stage) {
       player.lean = -opts.steer * 0.35;
     }
     if (typeof opts.mode === "number") {
-      runtime.camMode = opts.mode;
-      if (opts.mode === 4) { runtime.isMounted = true; runtime.ridingPov = "chase"; }
+      setMode(opts.mode, { chase: opts.mode === 4, alignVehicle: false });
     }
     const desiredH = player.z + 1.55 + cameraInput.chaseCamDist * 0.12;
     const safeD = resolveSafeChaseCamDist(player.x, player.y, player.z, player.yaw, cameraInput.chaseCamDist, desiredH);
@@ -1983,7 +1512,7 @@ export async function startGame(models, stage) {
   }
   const loop727 = createBus({
     scene, camera, showActionToast, crash12, formatHourLabel, exportPostcardPng, resetTrail: minimap.resetTrail, csMat,
-    player, playBell, updateAtmosphere, setMode, snapCameraBehindPlayer, teleportTo, clearNavRoute,
+    player, playBell, updateAtmosphere, setMode, teleportTo, clearNavRoute,
     clearBuildingHighlight, clearPhotoSpotCamera, $id, getLocal, putLocal, release, closePanels,
     paper, resume, home, startJourney, leaveRainBus: (...args) => missions.leaveRainBus(...args),
   }, runtime);
@@ -2013,15 +1542,16 @@ export async function startGame(models, stage) {
   const refreshCover = createCover({
     $id, coverEl, isMobileDevice, missions, stamps: STAMPS, setSeason, setWeather, swapActiveVehicleType, putLocal,
   }, runtime);
-  $id('sound5').onclick=()=>toggleAmbientAudio();
   panels.bind();
-  $id('btn-route-go').addEventListener('click',()=>{if(guide.route)closePanels()});
   $id('return-view').onclick=()=>{clearPhotoSpotCamera();snapCameraBehindPlayer();closePanels()};
   $id('bic-observe').onclick=e=>openGroundLook(e.currentTarget);
   $id('go-close').onclick=closeGroundLook;
-  $id('here-button').onclick=()=>{if(!guide.selectedBuilding)return;const b=guide.selectedBuilding;teleportTo({x:b.ex,y:b.ey,yaw:Math.atan2(b.ex-b.cx,b.cy-b.ey),name:b.name,id:b.id});setMode(4);clearBuildingHighlight()};
+  $id('here-button').onclick = () => {
+    const b = guide.selectedBuilding;
+    if (b) teleportTo({ x: b.ex, y: b.ey, yaw: Math.atan2(b.ex - b.cx, b.cy - b.ey), name: b.name, id: b.id });
+  };
   function resume(){
-    modal.hidden=true;lastT=performance.now();frameBudget.reset();
+    modal.hidden=true;lastT=performance.now();quality.resetTiming();
     release();
     if (walking.armed) pointer.lockAim();
   }
@@ -2059,7 +1589,7 @@ export async function startGame(models, stage) {
   function home(){
     resetJourney();
     coverEl.style.display='';coverEl.classList.remove('entering','hidden');
-    document.body.classList.remove('hud-hidden');uiHidden=false;parkAssist=false;parkUi(performance.now());
+    document.body.classList.remove('hud-hidden');uiHidden=false;runtime.parkAssist=false;parkUi(performance.now());
     if(location.hash)try{history.replaceState(null,'',location.pathname+location.search)}catch{}
     refreshCover();coverEl.scrollTop=0;
   }
@@ -2068,11 +1598,7 @@ export async function startGame(models, stage) {
     resetJourney();
     runtime.lastReceipt = null;
     player.pitch = -.06;
-    runtime.ridingPov = 'chase';
-    // teleportTo places the vehicle and resets steering, suspension and camera.
-    runtime.camMode = 4;
-    runtime.isMounted = true;
-    teleportTo(DATA.landmarks[0]);
+    teleportTo(DATA.landmarks[0], { chase: true });
     coverEl.classList.add('hidden');
     if(firstCampusFrame){
       coverEl.classList.add('entering');
@@ -2146,7 +1672,14 @@ export async function startGame(models, stage) {
     if((runtime.job||loop727.onboard)&&!inPause())pauseRide();
   }
   window.addEventListener('blur',onBlur);
-  document.addEventListener('visibilitychange',()=>{validPreviousFrame=false;drone.resetClock();lastT=performance.now();if(document.hidden)onBlur();});
+  document.addEventListener('visibilitychange', () => {
+    validPreviousFrame = false;
+    drone.resetClock();
+    quality.resetTiming();
+    lastT = performance.now();
+    ambientSound?.mute(shouldMute());
+    if (document.hidden) onBlur();
+  });
   installKeyboard(document, keys, runtime, {
     pressStart, inPause, startJourney, resume, pauseRide, closeLetterModal, toggleCinemaTour, endCarDoor,
     get observation() { return runtime.groundObservation; },
@@ -2312,7 +1845,7 @@ export async function startGame(models, stage) {
     sportDrive:runtime.camMode===4&&activeVehicle.userData.type==='sport'?{
       kmh:Math.hypot(player.vx,player.vy)*3.6,boost:vehiclePhysics.sportBoosting,
       visual:activeVehicle.position.toArray(),yaw:activeVehicle.rotation.y,
-      impacts:vehiclePhysics.sportImpactCount,roll:chaseSmoothRoll,blur:rideMotionBlur
+      impacts:vehiclePhysics.sportImpactCount,roll:runtime.chaseSmoothRoll,blur:runtime.rideMotionBlur
     }:null,
     spotCameraMoving:!!runtime.spotCamTransition,
     groundLook:runtime.groundObservation?{
@@ -2321,7 +1854,7 @@ export async function startGame(models, stage) {
       eye:runtime.groundObservation.camera.position.toArray(),fov:runtime.groundObservation.camera.fov
     }:null,
     observationEnvironment:{season:runtime.currentSeason,weather:runtime.currentWeather,hour:runtime.currentHour},
-    parking:parkLive()&&parkAssist,parkingReading:parkAssist?[...parkReading]:[],
+    parking:parkLive()&&runtime.parkAssist,parkingReading:runtime.parkAssist?[...parkReading]:[],
     carPosition:[activeVehicle.position.x,-activeVehicle.position.z],
     door:doorTransit?{phase:doorTransit.phase,progress:doorTransit.time/doorTransit.duration,angle:doorTransit.angle,side:doorTransit.side,enter:doorTransit.in,reduced:doorTransit.short}:null,
     doorAngles:activeVehicle.userData.carDoors?.map(d=>d.rotation.y)??[],

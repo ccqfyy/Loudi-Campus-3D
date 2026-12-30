@@ -98,3 +98,28 @@ test('lake reflections keep every indexed face while the main camera culls cells
     assert.ok(!active.some(i => geometry.attributes.position.getZ(i) * z < -150));
   }
 });
+
+test('automatic quality recovers one tier at a time within the device ceiling', () => {
+  const budget = createFrameBudget();
+  function run(frames, ms, tier, scale, ceiling, flight = false) {
+    for (let i = 0; i < frames; i++) {
+      const change = budget.sample(ms, tier, scale, flight, ceiling);
+      if (change) return change;
+    }
+  }
+  assert.equal(run(660, 16, 'low', 1, 'high'), undefined);
+  assert.deepEqual(run(200, 16, 'low', 1, 'high'), { tier: 'medium', scale: .8 });
+  assert.equal(run(1200, 16, 'medium', 1, 'medium'), undefined);
+  assert.equal(run(1200, 16, 'medium', 1, 'high', true), undefined);
+  assert.deepEqual(run(900, 16, 'medium', 1, 'high'), { tier: 'high', scale: .8 });
+  assert.deepEqual(run(100, 65, 'high', .8, 'high'), { tier: 'medium', scale: .8 });
+  assert.equal(run(1800, 16, 'medium', 1, 'high'), undefined);
+  assert.deepEqual(run(1000, 16, 'medium', 1, 'high'), { tier: 'high', scale: .8 });
+});
+
+test('slow frames interrupt a long recovery window without waiting for promotion', () => {
+  const budget = createFrameBudget();
+  for (let i = 0; i < 650; i++) assert.equal(budget.sample(16, 'medium', 1, false, 'high'), undefined);
+  const changes = Array.from({length: 40}, () => budget.sample(55, 'medium', 1, false, 'high'));
+  assert.deepEqual(changes.filter(Boolean), [{ scale: .8 }]);
+});

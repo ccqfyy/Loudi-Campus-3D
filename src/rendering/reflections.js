@@ -253,7 +253,7 @@ uniform float uMirMix5,uDark5,uLeaf6;
       function v(x,y,z,r,g,b,kind){pos.push(x,y,z);col.push(r,g,b);attr.push(kind)}
       function* reflect(geometry,m,start,end,indices=null){
         if(m.transparent||!m.isMeshStandardMaterial||m===M.asphalt||m===M.plazaGranite||m===M.grass)return;
-        const geo=geometry.attributes,p=geo.position.array,d=m.vertexColors && geo.color?.array;
+        const geo=geometry.attributes,p=geo.position.array,d=m.vertexColors && geo.color;
         const rgb=palette.get(m)||m.color.toArray(),kind=m===M.glassWin||m===M.glassBlue?1:0;
         for (let t = start; t < end; t += 3) {
           if (t % 768 === 0) yield;
@@ -265,7 +265,10 @@ uniform float uMirMix5,uDark5,uLeaf6;
           const X=p[k]-p[i],Y=p[k+1]-p[i+1],Z=p[k+2]-p[i+2];
           const area=(y*Z-z*Y)**2+(z*X-x*Z)**2+(x*Y-y*X)**2;
           if(area<(p[i]>529&&p[i]<553&&p[i+2]>48&&p[i+2]<65?.003:.28))continue;
-          for (const q of [i,j,k]) v(p[q],p[q+1],p[q+2],d?d[q]:rgb[0],d?d[q+1]:rgb[1],d?d[q+2]:rgb[2],kind);
+          for (const q of [i,j,k]) {
+            const index = q / 3;
+            v(p[q],p[q+1],p[q+2],d?d.getX(index):rgb[0],d?d.getY(index):rgb[1],d?d.getZ(index):rgb[2],kind);
+          }
         }
       }
       for(const o of batchedStaticGrp.children){

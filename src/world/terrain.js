@@ -129,6 +129,7 @@ export function createTerrain({ DATA, streets61, scene, M, colliders }) {
     }
     forest.userData.noBatch=true;forest.frustumCulled=false;worldGrp.add(forest);
     forest.castShadow=false;
+    const ridgeMaterial = new THREE.MeshStandardMaterial({color:0x183222,roughness:.98});
     for(const side of [-1,1]){
       const band=new THREE.PlaneGeometry(2150,460,125,14);band.rotateX(-Math.PI/2);
       const a=band.attributes.position;
@@ -138,8 +139,7 @@ export function createTerrain({ DATA, streets61, scene, M, colliders }) {
         a.setY(j,-2+blend*(14+7*Math.sin(x*.019+q*.009)+4*Math.sin(x*.044+side)+2*noise(j)));
       }
       band.computeVertexNormals();
-      const ridge=new THREE.Mesh(band,distant8());
-      function distant8(){return new THREE.MeshStandardMaterial({color:0x183222,roughness:.98})}
+      const ridge=new THREE.Mesh(band,ridgeMaterial);
       ridge.position.set(95,0,side*566);worldGrp.add(ridge);
     }
     forest.name="远景林带";

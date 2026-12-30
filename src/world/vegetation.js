@@ -1,3 +1,4 @@
+import { mergeSolidVertexColored } from '../rendering/merge.js';
 import { trackInstances } from './structures.js';
 import * as THREE from 'three';
 
@@ -5,47 +6,22 @@ export function buildVegetation({
     structures, DATA, streets61, MOD, scene, M, batcher, crash12, bldGrp, minimapBuildings, DORM_BLDG_RECORDS,
     lakePts, bank6, adminZ0, adminH, f1H, pointInPoly2D, distToPolyEdge,
   }) {
-  // Finalize all instanced architectural windows/mullions/balconies/books/seats!
-  // =========================================================================
-  // 建筑立面微细节合批：1) 空调外机与百叶格栅 (1 DC)  2) 屋顶通风井/太阳能热水管/楼梯间 (1 DC)
-  // =========================================================================
+  // Roof fixtures and AC units use the same indexed geometry builder.
   function buildColoredMergedBoxes(parts) {
-    let totalVerts = 0;
-    const geos = parts.map(pt => {
-      const g = new THREE.BoxGeometry(pt.sx, pt.sy, pt.sz).toNonIndexed();
-      if (pt.rx) g.rotateX(pt.rx);
-      if (pt.ry) g.rotateY(pt.ry);
-      g.translate(pt.x, pt.y, pt.z);
-      totalVerts += g.attributes.position.count;
-      return { g, col: new THREE.Color(pt.color) };
-    });
-    const pos = new Float32Array(totalVerts * 3);
-    const norm = new Float32Array(totalVerts * 3);
-    const col = new Float32Array(totalVerts * 3);
-    let off = 0;
-    geos.forEach(({ g, col: c }) => {
-      const pArr = g.attributes.position.array, nArr = g.attributes.normal.array;
-      const cnt = g.attributes.position.count;
-      pos.set(pArr, off * 3);
-      norm.set(nArr, off * 3);
-      for (let i = 0; i < cnt; i++) {
-        col[(off + i) * 3] = c.r; col[(off + i) * 3 + 1] = c.g; col[(off + i) * 3 + 2] = c.b;
-      }
-      off += cnt;
-      g.dispose();
-    });
-    const mg = new THREE.BufferGeometry();
-    mg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    mg.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
-    mg.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    mg.computeBoundingSphere();
-    return mg;
+    const geometry = new THREE.BoxGeometry();
+    return mergeSolidVertexColored(parts.map(part => {
+      const { x, y, z, sx, sy, sz, rx = 0, ry = 0, color } = part;
+      const matrixWorld = new THREE.Matrix4().makeRotationY(ry);
+      if (rx) matrixWorld.multiply(new THREE.Matrix4().makeRotationX(rx));
+      matrixWorld.scale(new THREE.Vector3(sx, sy, sz)).setPosition(x, y, z);
+      return { geometry, matrixWorld, material: {color: new THREE.Color(color)} };
+    }), true);
   }
 
   const facadeMicroStats = { acCount: 0, roofEquipCount: 0, bannerCount: 5 };
 
   // 1) AC Outdoor Units + Louver Grilles (1 single InstancedMesh = 1 Draw Call!)
-  const acUnitIM = (() => {
+  {
     const protoGeo = buildColoredMergedBoxes([
       { x: 0,     y: 0.28, z: 0.16, sx: 0.84, sy: 0.56, sz: 0.30, color: 0xe6e4de },
       { x: -0.14, y: 0.29, z: 0.315, sx: 0.42, sy: 0.42, sz: 0.03, color: 0x26313d },
@@ -68,11 +44,10 @@ export function buildVegetation({
     im.userData.buildingKit6=true;bldGrp.add(im);
     trackInstances(im, list.map(item => item.seat));
     facadeMicroStats.acCount = list.length;
-    return im;
-  })();
+  }
 
   // 2) Rooftop Equipment Clusters: Stairwell Penthouse + Solar Water Heater + HVAC Vents (1 single InstancedMesh = 1 DC!)
-  const roofEquipIM = (() => {
+  {
     const protoGeo = buildColoredMergedBoxes([
       { x: -2.2, y: 1.25, z: 0.0,  sx: 3.4, sy: 2.5, sz: 3.0, color: 0xe2e0d8 },
       { x: -2.2, y: 2.58, z: 0.0,  sx: 3.7, sy: 0.18, sz: 3.3, color: 0x64748b },
@@ -123,8 +98,7 @@ export function buildVegetation({
     im.userData.buildingKit6=true;bldGrp.add(im);
     trackInstances(im, list);
     facadeMicroStats.roofEquipCount = list.length;
-    return im;
-  })();
+  }
 
   window.__facadeRealismStats = () => ({
     wallAOCompiled: [M.terracotta, M.white, M.cream, M.darkGranite].map(m => Boolean(m && m.userData && m.userData.wallAOCompiled)),
@@ -170,7 +144,7 @@ export function buildVegetation({
   }
 
   M.lakeGround6=bank6.height;
-  const { ginkgoCanopies, cherryCanopies, metasequoiaCanopies, treeStats } = MOD.buildCampusTreesAndProps(vegGrp, bldGrp, M, hitsBuildingOrEntrance, streets61,crash12);
+  const { ginkgoCanopies, cherryCanopies } = MOD.buildCampusTreesAndProps(vegGrp, bldGrp, M, hitsBuildingOrEntrance, streets61,crash12);
   crash12.finish();
   // Collect tree trunks & campus railings for fast zero-raycast chase-camera anti-clipping
   const camTreeObstacles = [];

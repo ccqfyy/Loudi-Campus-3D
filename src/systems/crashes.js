@@ -3,8 +3,8 @@ import * as THREE from 'three';
 export function createCrashes({ streets61, scene, getGroundHeight, mergeSolidVertexColored }, runtime) {
   const crash12=(()=>{
     const M4=THREE.Matrix4,V=THREE.Vector3,clamp=THREE.MathUtils.clamp,smooth=THREE.MathUtils.smoothstep;
-    const zero=new M4().makeScale(0,0,0),tmp=new M4(),temp=new M4(),pivot=new THREE.Object3D(),axis=new V(),spin=new THREE.Quaternion();
-    const grid=new Map(),catalog=[],nearby=[],active=new Set(),counts={},stats={},kits=new Map(),picked=new Set();
+    const zero=new M4().makeScale(0,0,0),tmp=new M4(),pivot=new THREE.Object3D(),axis=new V(),spin=new THREE.Quaternion();
+    const grid=new Map(),catalog=[],nearby=[],active=new Set(),counts={},stats={},kits=new Map();
     const code=(x,y)=>Math.floor(x/12)+Math.floor(y/12)*4096;
     let revision=0,pools=null,removed=0;
     // Half width and depth, pivot elevation, collapsed height, impulse transfer.

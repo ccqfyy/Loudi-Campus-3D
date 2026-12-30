@@ -143,3 +143,45 @@ test('culling distant props preserves collision targets, moving parts and shadow
   runtime.currentQuality = 'low';
   check(24);
 });
+
+test('distant facades use four triangles per panel, retain solid boxes and follow repairs', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(54, 1, .2, 2000);
+  const bldGrp = new THREE.Group();
+  const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 12);
+  const owner = {};
+  walls.structureOwners = Array(12).fill(owner);
+  walls.facadePanels = new Uint8Array(12).fill(1, 1);
+  for (let i = 0; i < 12; i++) {
+    walls.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i, 0, -118));
+    walls.setColorAt(i, new THREE.Color(i/12, .2, .7));
+  }
+  bldGrp.add(walls);
+  const state = { currentQuality: 'low', structures: {revision: 0}, renderer:{capabilities:{isWebGL2:true}} };
+  const stream = createVisibility({
+    camera, scene, bldGrp, M:{}, crash12:{revision:0}, camTreeObstacles: [],
+    vegGrp: new THREE.Group(), worldGrp: new THREE.Group(), batchedStaticGrp:new THREE.Group(),
+    syncParkedVehicleInstances() {}, filmTier: () => false,
+  }, state);
+  const far = walls.children[0];
+  stream();
+  assert.equal(walls.count, 1);
+  assert.equal(far.count, 11);
+  assert.equal(far.geometry.drawRange.count, 12);
+  assert.equal(far.instanceColor.getX(0), walls.structureSource.cols[3]);
+  owner.fracture = {};
+  state.structures.revision++;
+  stream();
+  assert.equal(far.count + walls.count, 0);
+  owner.fracture = null;
+  state.structures.revision++;
+  stream();
+  assert.equal(far.count, 11);
+  state.currentQuality = 'medium';
+  stream();
+  assert.equal(walls.count, 12);
+  state.currentQuality = 'low';
+  camera.position.z = -72;
+  stream();
+  assert.equal(far.count, 0);
+  assert.equal(walls.count, 12);
+});

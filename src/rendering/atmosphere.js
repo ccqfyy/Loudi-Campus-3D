@@ -10,7 +10,7 @@ export const SEASON_META = {
 export function createAtmosphere({
   renderer, scene, skyDome, lighting, sunOffsetVec, scheduleReflection, hemiLight, setSunCascades,
   updateSunShadowFollow, M, lotusGrp, windFlagMat, glowPointsMat, glowPoints, updateGodRaysOrient,
-  ginkgoCanopies, cherryCanopies, pMat, particleSys, csMat, grassUniforms,
+  ginkgoCanopies, cherryCanopies, pMat, particleSys, csMat, grass,
 }, runtime) {
   function syncCloudShadowUniforms() {
     if (!M.roadPuddleUniforms || !skyDome || !skyDome.uniforms) return;
@@ -81,7 +81,7 @@ export function createAtmosphere({
   function updateAtmosphere() {
     const sm = SEASON_META[runtime.currentSeason];
     M.grass.color.setHex(sm.grass);
-    if (typeof window.__syncGrassSeason === 'function') window.__syncGrassSeason(runtime.currentSeason, sm.fog, sm.fogD);
+    grass.setSeason(runtime.currentSeason, sm.fog, sm.fogD);
     M.camphorLeaf.color.setHex(sm.camphor);
     M.ginkgoLeaf.color.setHex(sm.ginkgo);
     if (M.osmanthusLeaf) M.osmanthusLeaf.color.setHex(runtime.currentSeason === 'autumn' ? 0xc89b2b : sm.camphor);
@@ -120,7 +120,7 @@ export function createAtmosphere({
     atmo.fogDensity*=hazy?5.35:(rain?2.85:.88);
     renderer.toneMappingExposure=.84+.15*atmo.nightMix+veil*.035;
     atmo.fogDensity*=1.17+veil*.35;
-    grassUniforms.uFogDensity.value=atmo.fogDensity;
+    grass.setFogDensity(atmo.fogDensity);
     hemiLight.groundColor.setHex(0x4f4940).multiplyScalar(.8);
     M.vegUniforms.uVegSSS.value=(1-veil)*(.58-.44*atmo.nightMix);
     M.camphorLeaf.color.multiplyScalar(.63);M.osmanthusLeaf.color.multiplyScalar(.70);

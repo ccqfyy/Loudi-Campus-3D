@@ -7,7 +7,8 @@ export function createTraffic({
   const updateTraffic=(()=>{
     const pi=Math.PI, tau=pi*2, S=THREE.MathUtils.smoothstep;
     const fleet=[],N=npcList.length;
-    function layer(g,n,mat=new THREE.MeshStandardMaterial({roughness:.86})){
+    const fabric = new THREE.MeshStandardMaterial({roughness:.86});
+    function layer(g,n,mat=fabric){
       const m=new THREE.InstancedMesh(g,mat,n);m.frustumCulled=false;m.count=0;
       m.castShadow=m.receiveShadow=true;m.userData.noBatch=true;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);worldGrp.add(m);fleet.push(m);return m
@@ -416,6 +417,15 @@ export function createTraffic({
       }
     }
     const flock=[[260,-151,8],[276.9,-206.4,6],[362,24,5],[526,-60,4]].map(([x,y,n],i)=>({x,y,n,i,t:-1,side:1}));
+    const frustum = new THREE.Frustum(), viewProjection = new THREE.Matrix4();
+    const personBounds = new THREE.Sphere();
+    let keepRadius, shadowRevision = -1;
+    function inView(x, y, height, distanceSq) {
+      if (distanceSq <= keepRadius * keepRadius) return true;
+      personBounds.center.set(x, height + 1, -y);
+      personBounds.radius = 2.2;
+      return frustum.intersectsSphere(personBounds);
+    }
     let nearCount=0,visible=0,underCover=0,active=0,disturbed=0;
     function birds(time,dt,observer){
       for(const g of flock){
@@ -471,6 +481,13 @@ export function createTraffic({
       const food=Math.exp(-((hr-12)**2)*1.32)+Math.exp(-((hr-17.9)**2)*1.4);
       const play=Math.exp(-((hr-17.7)**2)*.29);
       const observer=runtime.camMode===2||runtime.camMode===4||runtime.loop727.onboard;
+      // Retain nearby shadow casters and all pedestrians visible in the rear camera.
+      const low = runtime.currentQuality === 'low';
+      const mirror = runtime.ridingPov === 'fpv' && runtime.activeVehicle.userData.type === 'sport';
+      const pedestrianRange = (low ? 82 : filmTier(runtime.currentQuality) ? 157 : 122) ** 2;
+      keepRadius = mirror ? 50 : low ? 5 : 25;
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       for(let i=1;i<runtime.CS_DYNAMIC_OFFSET;i++)runtime.contactShadowIM.setMatrixAt(i,blank);
       if(runtime.walkRig.visible&&runtime.camMode===2&&!runtime.doorTransit){
         for(let j=0;j<2;j++){
@@ -511,24 +528,32 @@ export function createTraffic({
           a.base=(a.x>=350.81&&a.x<=373.19&&a.y>31.7&&a.y<84)?getGroundHeight(a.x,a.y):Math.max(w.h,bank6.height(a.x,a.y),getGroundHeight(a.x,a.y));
         }
         const x=a.x,y=a.y,footZ6=a.base,D=(x-camera.position.x)**2+(y+camera.position.z)**2+camera.position.y**2;
-        if(D>(runtime.currentQuality==='low'?82:filmTier(runtime.currentQuality)?157:122)**2)continue;
+        if (D > pedestrianRange) continue;
         pedestrianContacts.register(a);
         if((x-runtime.player.x)**2+(y-runtime.player.y)**2<36)nearCount++;
+        // Traffic, reflections and contact queries still need off-screen walkers.
+        const i = a.id, c = tops[i % tops.length];
+        const umbrella = rain && !a.rig && !a.fear;
+        if (umbrella) underCover++;
+        if (!a.rig && !runtime.cinemaActive && !runtime.spotCamTransition && !inView(x, y, footZ6, D)) {
+          a.show = true;
+          a.coat = c;
+          a.canopy = umbrella ? shades[(i*3+2)%7] : 0;
+          continue;
+        }
         visible++;
         const down=a.rig?.level,fade=a.rig?.flying?.52:1;
         runtime._csDummy.position.set(x,footZ6+.022,-y);runtime._csDummy.rotation.set(0,a.yaw,0);runtime._csDummy.scale.set(fade*(down?1.48:.85),1,fade*(down?1.88:1.02));runtime._csDummy.updateMatrix();
         runtime.contactShadowIM.setMatrixAt(1+a.id,runtime._csDummy.matrix);
-        root.position.set(x,footZ6,-y);root.scale.setScalar(pedestrianContacts.scale(a));
-        root.rotation.set(0,a.yaw,0);root.updateMatrix();
-        if(rain&&!a.rig&&!a.fear)underCover++;
-        if(D>(runtime.currentQuality==='low'?32:52)**2&&!a.rig&&!a.fear){
-          const i=a.id,c=tops[i%tops.length];
+        if(D>(low?26:52)**2&&!a.rig&&!a.fear){
+          root.position.set(x,footZ6,-y);root.scale.setScalar(pedestrianContacts.scale(a));
+          root.rotation.set(0,a.yaw,0);root.updateMatrix();
           shape(suit,c,0,1.116,0,.218,.59,.147);
           shape(balls,hair[i%3],0,1.487,-.024,.12,.144,.123);
           for(const s of [-1,1])tube(pants[i%4],.088*s,.848,0,.096*s,.026,-s*.25*Math.sin(a.phase),.092);
           if(rain)shape(parasol,shades[(i*3+2)%7],.075,1.855,-.102,1,1,1,.15,-.045);
           a.show=true;a.coat=c;a.canopy=rain?shades[(i*3+2)%7]:0;
-        }else human11(a,D<(runtime.currentQuality==='low'?16:28)**2,rain)
+        } else human11(a, D < (low ? 16 : 28) ** 2, rain);
       }
       passBikes8(dt,rain,hr);
       town9(now,dt,rain,hr);
@@ -540,7 +565,12 @@ export function createTraffic({
           m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true;
         }
       }
-      runtime.contactShadowIM.instanceMatrix.needsUpdate=true
+      // Static street shadows follow the dynamic prefix in the same buffer.
+      // Crashes can invalidate a static entry even while the camera is still.
+      const shadows = runtime.contactShadowIM.instanceMatrix;
+      shadows.updateRange.count = shadowRevision === crash12.revision ? runtime.CS_DYNAMIC_OFFSET * 16 : -1;
+      shadowRevision = crash12.revision;
+      shadows.needsUpdate = true;
     }
   })();
   return updateTraffic;

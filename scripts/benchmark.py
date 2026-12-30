@@ -1,4 +1,4 @@
-"""Reproduce a short campus route on Chromium. Pass the site URL and optional tier."""
+"""Reproduce a short campus route on Chromium. Pass the site URL, optional tier and lap count."""
 from pathlib import Path
 import json
 import os
@@ -8,6 +8,9 @@ from playwright.sync_api import sync_playwright
 
 url = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:5173/'
 tier = sys.argv[2] if len(sys.argv) > 2 else 'auto'
+laps = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+if laps < 1:
+    raise SystemExit('lap count must be positive')
 
 
 def memory_snapshot(session):
@@ -46,17 +49,18 @@ with sync_playwright() as pw:
     session = page.context.new_cdp_session(page)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+
     def inspect_message(msg):
         if msg.type == 'error' or 'GL_INVALID' in msg.text:
             errors.append(msg.text)
-        elif msg.type == 'log':
-            print(msg.text, flush=True)
+
     page.on('console', inspect_message)
     page.goto(url, wait_until='domcontentloaded')
     page.wait_for_function('window.__campusState && !document.querySelector("#btn-start").disabled', timeout=90000)
-    report = page.evaluate("""async tier => {
+    route = """async ([tier, lap]) => {
       const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-      if (tier !== 'auto') document.querySelector('[data-quality="'+tier+'"]').click();
+      if (lap) document.querySelector('#paper-buttons button:last-child').click();
+      else if (tier !== 'auto') document.querySelector('[data-quality="'+tier+'"]').click();
       const start = performance.now();
       document.querySelector('#btn-start').click();
       const {x, y, yaw} = __campusState();
@@ -72,9 +76,8 @@ with sync_playwright() as pw:
         await frame();
         const now = performance.now();
         const {drawCalls,triangles} = __renderStats();
-        const row = {ms: Math.round(now-previous), drawCalls, triangles};
-        samples.push(row);
-        console.log(JSON.stringify(row));
+        const {submittedGrass} = __grassAndPuddleStats();
+        samples.push({ms: Math.round(now-previous), drawCalls, triangles, submittedGrass});
         previous = now;
       }
       document.querySelector('#hold-btn').click();
@@ -82,15 +85,23 @@ with sync_playwright() as pw:
       const mean = k=>Math.round(samples.reduce((sum,x)=>sum+x[k],0)/samples.length);
       const mark = name => performance.getEntriesByName('campus:' + name)[0].startTime;
       const {geometries, textures} = __perfAudit();
-      return {readyMs: Math.round(mark('ready')), firstFrameMs: Math.round(mark('first-frame') - start),
+      return {samples, readyMs: Math.round(mark('ready')), firstFrameMs: lap ? null : Math.round(mark('first-frame') - start),
         geometries, textures, tier:__getQualityState().tier, resolution:document.querySelector('#quality-label').textContent,
         frames:samples.length, medianMs:(sorted[5]+sorted[6])/2, maxMs:sorted.at(-1),
+        meanGrass:samples[0].submittedGrass == null ? null : mean('submittedGrass'),
         meanCalls:mean('drawCalls'), meanTriangles:mean('triangles')};
-    }""", tier)
-    report['heapMiB'] = memory_snapshot(session)
-    report['browserPssMiB'] = browser_pss(browser)
-    assert not errors, errors
-    assert report['meanTriangles'] > 0
-    assert tier == 'auto' or report['tier'] == tier, report
-    print(json.dumps(report, ensure_ascii=False))
+    }"""
+    for lap in range(laps):
+        report = page.evaluate(route, [tier, lap])
+        # Keep per-frame logs out of the renderer's console and timed loop.
+        for sample in report.pop('samples'):
+            print(json.dumps(sample, separators=(',', ':')))
+        report['lap'] = lap + 1
+        report['heapMiB'] = memory_snapshot(session)
+        report['dom'] = session.send('Memory.getDOMCounters')
+        report['browserPssMiB'] = browser_pss(browser)
+        assert not errors, errors
+        assert report['meanTriangles'] > 0
+        assert tier == 'auto' or report['tier'] == tier, report
+        print(json.dumps(report, ensure_ascii=False), flush=True)
     browser.close()

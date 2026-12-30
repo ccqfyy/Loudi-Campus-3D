@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 
-export function createLightsAndPaths({ DATA, streets61, isMobileDevice, worldGrp, makeGlowTexture, hitsCollider }) {
-  const warmGlowTex = makeGlowTexture("rgba(255,244,210,0.95)", "rgba(255,186,88,0.42)");
-  const floodGlowTex = makeGlowTexture("rgba(235,246,255,0.95)", "rgba(155,205,255,0.40)");
+export function createLightsAndPaths({ DATA, streets61, isMobileDevice, worldGrp, hitsCollider }) {
   // GPU-Batched Streetlamp & Floodlight Halos (40 warm/cool volumetric halos in 1 single THREE.Points Draw Call!)
   {
     // The east lane and 727 loop share the same light sources, halos and road pools.

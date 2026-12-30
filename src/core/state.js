@@ -2,7 +2,9 @@
 export function createSession() {
   return {
     currentSeason: 'spring', currentHour: 9.5, currentWeather: 'clear',
-    camMode: 4, ridingPov: 'chase', isMounted: true,
+    camMode: 4, ridingPov: 'chase', isMounted: true, parkAssist: false,
+    rideMotionBlur: 0, chaseSmoothFov: 54, chaseSmoothRoll: 0,
+    chaseSafeArmDist: 5.55, chaseCamPulledIn: false,
     activePhotoSpot: null, spotCamLock: null, spotCamTransition: null,
     cinemaActive: false, recordSize: null, groundObservation: null,
     activeNavPath: [], flyToState: null, currentIndoorVenue: null,

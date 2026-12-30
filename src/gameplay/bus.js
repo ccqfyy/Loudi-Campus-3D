@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export function createBus({
     scene, camera, showActionToast, crash12, formatHourLabel, exportPostcardPng, resetTrail, csMat,
-    player, playBell, updateAtmosphere, setMode, snapCameraBehindPlayer, teleportTo, clearNavRoute,
+    player, playBell, updateAtmosphere, setMode, teleportTo, clearNavRoute,
     clearBuildingHighlight, clearPhotoSpotCamera, $id, getLocal, putLocal, release, closePanels,
     paper, resume, home, startJourney, leaveRainBus,
   }, runtime) {
@@ -94,7 +94,7 @@ export function createBus({
       const sign=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tx,toneMapped:false}));
       sign.position.set(x,y,z);sign.rotation.y=ry;parent.add(sign);return sign
     }
-    const {box,oval,cyl,finish}=builder(root);
+    const {box,cyl,finish}=builder(root);
     box(dark,0,.405,0,1.9,.25,4.32);
     box(ivory,0,1.065,0,2.08,1.11,4.68);
     box(pine,0,.73,0,2.108,.605,4.70);
@@ -283,7 +283,7 @@ export function createBus({
     function boardAt(i){
       closePanels();clearNavRoute();clearPhotoSpotCamera();clearBuildingHighlight();release();runtime.flyToState=null;
       player.vz=player.speed=player.vx=player.vy=player.lean=player.steer=0;
-      runtime.isMounted=true;runtime.ridingPov='chase';setMode(4);runtime.activeVehicle.visible=false;
+      setMode(4, { chase: true, alignVehicle: false });runtime.activeVehicle.visible=false;
       onboard=true;view=0;rate=1;requested=false;legs=0;tripStart=i;
       $id('ride727').hidden=false;document.body.classList.add('on727');
       runtime.rideMotionBlur=0;resetTrail();arrive(i,true);
@@ -301,7 +301,7 @@ export function createBus({
       leave();
       if(runtime.job?.r.rain){leaveRainBus(index,st);return;}
       runtime.journey='free';release();runtime.lastReceipt=null;
-      teleportTo({x,y,yaw,name:st.name,id:'stop727'});setMode(4);snapCameraBehindPlayer();
+      teleportTo({x,y,yaw,name:st.name,id:'stop727'});
       showActionToast('已在'+st.name+'下车 · 打开地图可再次乘车')
     }
     function tick(dt){

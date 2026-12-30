@@ -51,10 +51,6 @@ function buildSportCar() {
     geo.setAttribute('position',new THREE.Float32BufferAttribute(points.flat(),3));geo.setIndex(ix);geo.computeVertexNormals();
     m.side=THREE.DoubleSide;return mesh(parent,geo,m);
   }
-  function fin(m,a,b,h,parent=g){
-    const [x,y,z]=a,[u,v,w]=b;
-    return face(m,[[x,y-h,z],[u,v-h,w],[u,v+h,w],[x,y+h,z]],parent);
-  }
   function bar(m,a,b,r,p=g,steps=7){
     const start=new THREE.Vector3(...a), end=new THREE.Vector3(...b),mid=start.clone().lerp(end,.5),dir=end.sub(start);
     const part=mesh(p,new THREE.CylinderGeometry(r,r,dir.length(),steps),m,mid.x,mid.y,mid.z);
@@ -436,7 +432,7 @@ function buildDetailedVehicle(type, M) {
       addTube(steerPivot, [s * 0.21, 0.99, 0.10], [s * 0.29, 0.98, 0.16], 0.019, 0.019, gripMat);
       const lv = new THREE.Group();
       lv.position.set(s * 0.18, 0.975, 0.09);
-      const lvBar = addTube(lv, [0, 0, 0], [s * 0.08, -0.015, -0.045], 0.006, 0.006, rimMat);
+      addTube(lv, [0, 0, 0], [s * 0.08, -0.015, -0.045], 0.006, 0.006, rimMat);
       steerPivot.add(lv);
       if (s < 0) brakeL = lv; else brakeR = lv;
     });

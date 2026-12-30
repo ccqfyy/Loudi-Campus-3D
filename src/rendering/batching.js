@@ -2,6 +2,26 @@ import { mergeSolidVertexColored, mergeStaticGeometries } from "./merge.js";
 import { trackSpan } from '../world/structures.js';
 import * as THREE from 'three';
 
+// Use normalized attributes only on finalized static meshes. Positions and UVs
+// stay in floating point for picking, fractures and repeating textures.
+export function packStaticAttributes(geometry) {
+  for (const name of ['normal', 'color']) {
+    const attr = geometry.getAttribute(name);
+    if (!(attr?.array instanceof Float32Array) || attr.itemSize !== 3) continue;
+    const signed = name === 'normal';
+    const source = attr.array;
+    // Preserve HDR vertex tints.
+    if (!signed && source.some(v => v < 0 || v > 1)) continue;
+    const packed = signed ? new Int16Array(source.length) : new Uint16Array(source.length);
+    const scale = signed ? 32767 : 65535;
+    for (let i = 0; i < packed.length; i++) {
+      const value = signed ? Math.max(-1, Math.min(1, source[i])) : source[i];
+      packed[i] = Math.round(value * scale);
+    }
+    geometry.setAttribute(name, new THREE.BufferAttribute(packed, 3, true));
+  }
+}
+
 export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp, indexed = false }) {
   // =========================================================================
   // 静态场景按材质合批优化器 (BufferGeometry Material Batching — Target < 80 Draw Calls)
@@ -341,5 +361,8 @@ export function batchCampus({ scene, M, worldGrp, bldGrp, lotusGrp, vegGrp, inde
     // 4. Also batch lotusGrp internally (pads + flowers -> 2 meshes while keeping summer visibility toggle)
     batchGroupByMaterial(lotusGrp, lotusGrp, true);
   })();
+  for (const mesh of batchedStaticGrp.children) {
+    if (mesh.userData.isBatchedStatic) packStaticAttributes(mesh.geometry);
+  }
   return { perfBatchStats, batchedStaticGrp };
 }

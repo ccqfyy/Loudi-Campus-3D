@@ -235,17 +235,31 @@ export function createNavigation({
   scene.add(navGrp);
   const highlightGrp = new THREE.Group();
   scene.add(highlightGrp);
+  const buildingCard = document.getElementById('bld-info-card');
 
   let activeNavMeta = null;
   let selectedBuilding = null;
   let chosenStartId = "__player__";
 
-  function clearNavRoute() {
-    while (navGrp.children.length) {
-      const ch = navGrp.children[0];
-      navGrp.remove(ch);
-      if (ch.geometry) ch.geometry.dispose();if(ch.material)ch.material.dispose();
+  function disposeMarkers(group) {
+    for (const child of group.children) {
+      child.geometry?.dispose();
+      child.material?.dispose();
     }
+    group.clear();
+  }
+
+  function clearNavRoute() {
+    resetRoute(null);
+  }
+
+  function resetRoute(nextEndId) {
+    // A drawer route highlights its destination without opening a card.
+    // Keep independent selections and the outline during automatic rerouting.
+    if (selectedBuilding && selectedBuilding.id !== nextEndId && !buildingCard.classList.contains('show')) {
+      clearBuildingHighlight();
+    }
+    disposeMarkers(navGrp);
     runtime.activeNavPath = [];
     activeNavMeta = null;
     document.getElementById("nav-banner").classList.remove("show");
@@ -311,7 +325,7 @@ export function createNavigation({
       const bStart = CAMPUS_BUILDINGS.find(b => b.id === startId);
       if (bStart) { sx = bStart.ex; sy = bStart.ey; startName = bStart.name; }
     }
-    clearNavRoute();
+    resetRoute(endId);
     const pts = runAStar(sx, sy, bEnd.ex, bEnd.ey);
     if(pts.length<2){showActionToast("当前地点没有可通行路线，请先回到路面。");return null}
     if(Math.hypot(sx-bEnd.ex,sy-bEnd.ey)<.5){showActionToast("起点和终点在同一位置");return null}
@@ -350,13 +364,9 @@ export function createNavigation({
   function clearBuildingHighlight() {
     if(runtime.groundObservation)closeGroundLook();
     if(selectedBuilding && !runtime.activePhotoSpot && (runtime.spotCamLock||runtime.spotCamTransition))clearPhotoSpotCamera();
-    while (highlightGrp.children.length) {
-      const ch = highlightGrp.children[0];
-      highlightGrp.remove(ch);
-      if (ch.geometry) ch.geometry.dispose();if(ch.material)ch.material.dispose();
-    }
+    disposeMarkers(highlightGrp);
     selectedBuilding = null;
-    document.getElementById("bld-info-card").classList.remove("show");
+    buildingCard.classList.remove("show");
   }
 
   function highlightBuilding(b, openCard = true) {
@@ -389,7 +399,7 @@ export function createNavigation({
       document.getElementById("bic-zone").textContent = b.zone;
       document.getElementById("bic-desc").textContent = b.desc;
       document.getElementById("bic-observe").hidden=!Object.hasOwn(GROUND_LOOKS,b.id);
-      document.getElementById("bld-info-card").classList.add("show");
+      buildingCard.classList.add("show");
     }
   }
 
@@ -515,9 +525,11 @@ export function createNavigation({
       const meta = planCampusRoute(selStart.value, selEnd.value);
       if (meta) {
         const bEnd = CAMPUS_BUILDINGS.find(b => b.id === selEnd.value);
-        if (bEnd) highlightBuilding(bEnd, false);clearPhotoSpotCamera();
-        drawer.classList.remove("show");
-        btnDrawer.classList.remove("active");
+        if (bEnd) highlightBuilding(bEnd, false);
+        clearPhotoSpotCamera();
+        drawer.classList.remove('show');
+        btnDrawer.classList.remove('active');
+        closePanels();
       }
     });
     document.getElementById("btn-route-clear").addEventListener("click", clearNavRoute);

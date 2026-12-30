@@ -119,10 +119,6 @@ export function createWheelWake(worldGrp, runtime) {
     wakeActiveCount = 0;
     wakeEmitAccum = 0;
   }
-  window.__syncWakeQuality = (tier) => {
-    if (tier === "low") clearWakePool();
-  };
-
   function spawnWakeParticle(rx, ry, rz, yaw, speedMag, isRain, isSpring) {
     const idx = wakeHead;
     wakeHead = (wakeHead + 1) % WAKE_POOL_MAX;
@@ -250,7 +246,7 @@ export function createWheelWake(worldGrp, runtime) {
   }
 
   return {
-    updateWheelWake,
+    updateWheelWake, clearWakePool,
     stats: () => ({ wakeVisible: wakeIM.visible, wakeActive: wakeActiveCount, wakeMode: wakeLastMode }),
   };
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { mergeSolidVertexColored, mergeStaticGeometries } from '../src/rendering/merge.js';
-import { batchCampus } from '../src/rendering/batching.js';
+import { batchCampus, packStaticAttributes } from '../src/rendering/batching.js';
 
 test('merging expands shared geometry directly, preserving smooth normals and mirrored triangles', () => {
   const geometry = new THREE.SphereGeometry(1, 5, 4);
@@ -108,4 +108,24 @@ test('indexed campus batches preserve UVs, tints, hard edges and mirrored faces'
       assert.deepEqual(actual.attributes[name].array, attr.array);
     }
   }
+});
+
+test('packed static attributes preserve normals, linear colors, HDR and world positions', () => {
+  const g = new THREE.SphereGeometry(1, 7, 5);
+  const { position, normal, uv } = g.attributes;
+  const colors = new Float32Array(normal.array.length).fill(.265);
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  packStaticAttributes(g);
+  assert.equal(g.attributes.position, position);
+  assert.equal(g.attributes.uv, uv);
+  assert.equal(g.attributes.normal.array.byteLength, normal.array.byteLength / 2);
+  assert.equal(g.attributes.color.array.byteLength, colors.byteLength / 2);
+  for (let i = 0; i < normal.count; i++) {
+    assert.ok(Math.abs(g.attributes.normal.getZ(i) - normal.getZ(i)) < 2e-5);
+    assert.ok(Math.abs(g.attributes.color.getX(i) - colors[i*3]) < 1e-5);
+  }
+  colors[0] = 1.4;
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  packStaticAttributes(g);
+  assert.equal(g.attributes.color.array, colors);
 });

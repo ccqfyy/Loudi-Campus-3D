@@ -180,6 +180,8 @@ with sync_playwright() as pw:
           el('visit').click();
           await frame();
           expect(__indoorState().venue==='library' && __indoorState().cardVisible, 'library card');
+          press('Digit4');
+          expect(state().mode===2 && !state().sportDrive, 'walking only inside the library');
           el('ic-views').children[1].click();
           expect(state().x===369 && state().y===66, 'library window view');
           el('ic-actions').children[3].click();
@@ -196,6 +198,15 @@ with sync_playwright() as pw:
           console.log('FLOW map, landmarks, indoor views, letters, basketball OK');
 
           start();
+          press('Digit1');
+          expect(state().mode===1, 'orbit camera');
+          press('Digit3');
+          expect(state().mode===3 && state().z>=10, 'flight clears the ground');
+          press('Digit4');
+          press('KeyV');
+          expect(state().mode===4 && state().pov==='fpv' && state().cameraFov===66, 'vehicle camera');
+          press('KeyV');
+          expect(state().pov==='chase' && state().cameraFov===54, 'follow view restored');
           press('Digit2');
           const pos=state();
           expect(pos.mode===2 && pos.gait, 'walk mode');
@@ -207,12 +218,31 @@ with sync_playwright() as pw:
           press('KeyV');
           expect(state().walkView!==step.walkView, 'walk point of view');
           home();
-          console.log('FLOW free walk movement, POV, Escape and home OK');
+          console.log('FLOW orbit, flight, vehicle and walk POV, Escape and home OK');
 
           // Render each model before switching away. Changing only the cover
           // selection doesn't allocate its geometry or textures on the GPU.
           select('free');
           start();
+          press('KeyM');
+          el('btn-route-drawer').click();
+          el('route-start').value='main_bldg';
+          el('route-end').value='new_library';
+          el('btn-route-go').click();
+          expect(el('atlas').hidden && !el('guide-route-drawer').classList.contains('show') &&
+                 el('nav-banner').classList.contains('show') && __smartGuide.getState().selected,
+                 'route closes the drawer and map, highlights destination');
+          await frame();
+          el('nb-close').click();
+          expect(!el('nav-banner').classList.contains('show') && !__smartGuide.getState().selected,
+                 'clearing the route removes its destination highlight');
+          __smartGuide.planRoute('main_bldg','new_library');
+          const selected = __smartGuide.focusBuilding('new_library');
+          __smartGuide.clearRoute();
+          expect(selected && __smartGuide.getState().selected === selected && el('bld-info-card').classList.contains('show'),
+                 'clearing the route preserves an independently opened card');
+          el('bic-close').click();
+          console.log('FLOW route and independent building highlight cleanup OK');
           const cycle = async () => {
             for (const type of ['yellow', 'scooter', 'sport']) {
               __vehiclePhysics.setType(type);
